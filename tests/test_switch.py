@@ -1,6 +1,5 @@
 """Smart-circuit switches: what we send to the device, and platform wiring."""
 
-import pytest
 from conftest import run
 
 from custom_components.franklin_wh import api

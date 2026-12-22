@@ -3,16 +3,20 @@
 The integration lives at custom_components/franklin_wh, so putting the repo
 root on sys.path makes it importable exactly as Home Assistant sees it.
 
-Run with tools/run-tests.sh, which uses the Home Assistant image — it already
-provides homeassistant, voluptuous, franklinwh and pytest. There is no
-pytest-asyncio there, so coroutines are driven with the `run` helper below
-rather than an async plugin.
+Run with tools/run-tests.sh, which uses a throwaway container of the Home
+Assistant image plus pytest. There is no pytest-asyncio there, so coroutines
+are driven with the `run` helper below rather than an async plugin.
 """
 
 import asyncio
 import pathlib
 import sys
 
+# Must come before anything that imports httpx: Home Assistant replaces httpx
+# with httpx2 when it is imported, and refuses to start if httpx is already
+# loaded. The integration's api package imports httpx, and in production Home
+# Assistant is always there first.
+import homeassistant  # noqa: F401
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent

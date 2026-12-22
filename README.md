@@ -58,11 +58,13 @@ This port has no authentication on the aGate: anything on your LAN that can reac
 
 ## Development
 
-Tests run inside a Home Assistant container, which already has every dependency:
+Tests run in a throwaway container built from the Home Assistant image plus pytest. A running Home Assistant is never touched:
 
 ```sh
-tools/run-tests.sh            # FWH_CONTAINER=<name> to pick a container; CI runs the same suite
+tools/run-tests.sh            # FWH_IMAGE=<image> to pick a version, DOCKER="sudo docker" if you need sudo
 ```
+
+By default it uses the image your Home Assistant container runs, or the current stable release if there is none. CI runs the same suite.
 
 The client under `api/` is synced by diffing against the upstream commit noted in its `__init__.py`. Nothing in this integration calls the installer-only `/manage/` endpoints; please keep it that way — probing them got an account disassociated from its device.
 

@@ -382,7 +382,6 @@ async def async_setup_entry(
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     serial = entry.data.get("serial", "")
-    model = entry.data.get("model", "")
 
     from . import entry_prefix  # noqa: PLC0415
 
