@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- A wrong or changed password is sent to FranklinWH once, not on every retry. Home Assistant then asks for the new password instead of leaving the account to lock after three attempts.
+- Platforms starting together share one login. They used to log in separately and cancel each other's session.
+- Deleting and re-adding the integration, or reloading it, uses the password you entered. The old one was kept until a restart.
+- Setup says whether the login was refused, the cloud did not answer, or the gateway could not be read. An outage is no longer reported as invalid credentials.
+- Cloud requests wait up to 20 seconds instead of 5, and the operating mode, export and circuit controls retry like the sensors do. They keep their last value through three failed polls before they become unavailable. #7.
+- A control that fails raises an error that names the reason. A change that timed out is not sent again.
+- Debug logging no longer contains the login token, gateway ID or names, and is found under `custom_components.franklin_wh`. The old logger name `franklinwh` is gone.
+
 ## 2026.12.1
 - `Operating Mode` only offers the modes your gateway has a programme for (known when the mode is read locally).
 - Choosing a mode the gateway lacks is a validation error with a plain message, not a server error.

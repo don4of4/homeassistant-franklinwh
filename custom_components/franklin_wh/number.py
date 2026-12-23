@@ -20,15 +20,15 @@ from homeassistant.const import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
-from . import describe_exception, entry_prefix
+from . import cloud, describe_exception, entry_gateway, entry_prefix
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
-    UpdateFailed,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,8 +64,15 @@ async def _read_export_settings(client) -> tuple[str, float | None]:
 
 async def _write_export_limit(client, limit_kw: float | None) -> None:
     """Write the grid export power limit, preserving the current export mode."""
-    settings = await client.get_export_settings()
-    await client.set_export_settings(settings.mode, limit_kw)
+    try:
+        settings = await cloud.read_cloud(client.get_export_settings)
+    except Exception as err:
+        raise HomeAssistantError(
+            "Cannot set the export limit: the current export mode could not be "
+            f"read ({describe_exception(err)}), and it has to be sent along."
+        ) from err
+    async with cloud.cloud_write("set the export limit"):
+        await client.set_export_settings(settings.mode, limit_kw)
 
 
 async def async_setup_platform(
@@ -115,7 +122,7 @@ async def async_setup_entry(
         async_add_entities,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
-        entry.data.get("gateway_id") or entry.data.get("serial", ""),
+        entry_gateway(entry),
         entry_prefix(entry),
         # Cloud-only entries carry gateway_id but no serial, so falling back
         # keeps entities registry-tracked (renameable, assignable to an area)
@@ -123,6 +130,7 @@ async def async_setup_entry(
         entry.data.get("serial") or entry.data.get("gateway_id") or None,
         timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
         DEFAULT_MAX_EXPORT_KW,
+        config_entry=entry,
     )
 
 
@@ -136,6 +144,7 @@ async def _async_add_numbers(
     unique_id: str | None,
     update_interval: timedelta,
     max_export_kw: float,
+    config_entry: ConfigEntry | None = None,
 ) -> None:
     """Build the cloud client, coordinator and number entities.
 
@@ -145,27 +154,20 @@ async def _async_add_numbers(
 
     client = await get_shared_client(hass, username, password, gateway)
 
-    async def _update_data() -> dict:
-        try:
-            export_mode, export_limit_kw = await _read_export_settings(client)
-            return {
-                "export_mode": export_mode,
-                "export_limit_kw": export_limit_kw,
-            }
-        except Exception as err:
-            # Include the type — franklinwh raises bare exceptions whose str()
-            # is empty (see select.py).
-            raise UpdateFailed(
-                f"Error fetching FranklinWH export settings: {describe_exception(err)}"
-            ) from err
+    async def _read() -> dict:
+        export_mode, export_limit_kw = await cloud.read_cloud(
+            lambda: _read_export_settings(client)
+        )
+        return {"export_mode": export_mode, "export_limit_kw": export_limit_kw}
 
-    coordinator = DataUpdateCoordinator[dict](
+    coordinator = cloud.CloudCoordinator[dict](
         hass,
         _LOGGER,
+        config_entry=config_entry,
         name="franklinwh_export_limit",
-        update_method=_update_data,
+        label="FranklinWH export settings",
+        read=_read,
         update_interval=update_interval,
-        always_update=False,
     )
 
     await coordinator.async_refresh()
@@ -244,5 +246,6 @@ class ExportLimitNumber(
         else:
             limit_kw = value
 
+        self.coordinator.expect_change()
         await _write_export_limit(self._client, limit_kw)
         await self.coordinator.async_refresh()

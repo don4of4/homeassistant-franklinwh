@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -20,9 +21,13 @@ from homeassistant.const import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 
-from . import describe_exception, entry_prefix
+from . import cloud, describe_exception, entry_gateway, entry_prefix
 from .local import LocalGateway, LocalGatewayError, active_mode, available_modes
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -253,7 +258,7 @@ async def async_setup_entry(
         async_add_entities,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
-        entry.data.get("gateway_id") or entry.data.get("serial", ""),
+        entry_gateway(entry),
         entry_prefix(entry),
         # Cloud-only entries carry gateway_id but no serial, so falling back
         # keeps entities registry-tracked (renameable, assignable to an area)
@@ -261,6 +266,7 @@ async def async_setup_entry(
         entry.data.get("serial") or entry.data.get("gateway_id") or None,
         timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
         local_host=entry.data.get(CONF_HOST) or None,
+        config_entry=entry,
     )
 
 
@@ -274,6 +280,7 @@ async def _read_mode_and_export(client, local=None, previous: dict | None = None
     that case the mode is still good, so the last known export settings are
     kept (`previous`) rather than taking the mode select offline with them.
     """
+    started = asyncio.get_running_loop().time()
     operating_mode = reserve_soc = None
     modes_available: list[str] | None = None
     mode_source = "cloud"
@@ -288,12 +295,22 @@ async def _read_mode_and_export(client, local=None, previous: dict | None = None
                 mode_source = "local"
                 modes_available = available_modes(modes)
 
-    try:
+    async def read() -> tuple:
+        mode = (operating_mode, reserve_soc)
         if mode_source == "cloud":
-            operating_mode, reserve_soc = await _read_operating_mode(client)
-        export_mode, export_limit_kw = await _read_export_settings(client)
+            mode = await _read_operating_mode(client)
+        return *mode, *await _read_export_settings(client)
+
+    try:
+        operating_mode, reserve_soc, export_mode, export_limit_kw = await cloud.read_cloud(
+            read,
+            # A silent aGate has used up part of the time already.
+            limit=cloud.TIME_LIMIT - (asyncio.get_running_loop().time() - started),
+        )
     except Exception as err:
         if mode_source == "cloud":
+            if isinstance(err, franklinwh.CREDENTIAL_ERRORS):
+                raise ConfigEntryAuthFailed(describe_exception(err)) from err
             # Name the type: franklinwh raises bare exceptions such as
             # InvalidDataException() whose str() is empty, which produced the
             # contentless "Error fetching FranklinWH mode/export status:" in #82.
@@ -327,6 +344,7 @@ async def _async_add_selects(
     unique_id: str | None,
     update_interval: timedelta,
     local_host: str | None = None,
+    config_entry: ConfigEntry | None = None,
 ) -> None:
     """Build the cloud client, coordinator and select entities.
 
@@ -337,16 +355,14 @@ async def _async_add_selects(
     client = await get_shared_client(hass, username, password, gateway)
     local = LocalGateway(local_host) if local_host else None
 
-    async def _update_data() -> dict:
-        return await _read_mode_and_export(client, local, coordinator.data)
-
-    coordinator = DataUpdateCoordinator[dict](
+    coordinator = cloud.CloudCoordinator[dict](
         hass,
         _LOGGER,
+        config_entry=config_entry,
         name="franklinwh_mode",
-        update_method=_update_data,
+        label="FranklinWH mode/export status",
+        read=lambda: _read_mode_and_export(client, local, coordinator.data),
         update_interval=update_interval,
-        always_update=False,
     )
 
     await coordinator.async_refresh()
@@ -485,10 +501,22 @@ class OperatingModeSelect(FranklinSelectBase):
                     self.coordinator.data["operating_mode"] = option
                     self.coordinator.data["mode_source"] = "local"
                 self.async_write_ha_state()
-                await self.coordinator.async_request_refresh()
+                # Already confirmed by the aGate. The refresh also asks the
+                # cloud for the export settings, and an automation should not
+                # have to wait for that.
+                self.coordinator.refresh_soon()
                 return
 
-        soc = await _read_reserve_for_mode(self._client, option)
+        try:
+            soc = await cloud.read_cloud(
+                lambda: _read_reserve_for_mode(self._client, option)
+            )
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Cannot switch to {option}: its reserve SOC could not be read "
+                f"({describe_exception(err)}), and changing mode without it would "
+                "overwrite your reserve SOC with a default."
+            ) from err
         if soc is None:
             # Refuse rather than let the library write its default over a
             # reserve we could not read.
@@ -502,7 +530,8 @@ class OperatingModeSelect(FranklinSelectBase):
         # oldIndex and Storm Hedge (stromEn) through, so nothing else changes.
         _LOGGER.info("Changing operating mode to %s (reserve SOC %s%%)", option, soc)
         mode = factory(soc=soc)
-        await self._client.set_mode(mode)
+        async with cloud.cloud_write(f"switch to {option}"):
+            await self._client.set_mode(mode)
         # Optimistically update local state — the device takes a moment to
         # apply the change so an immediate API read-back may not reflect it yet.
         if self.coordinator.data is not None:
@@ -555,7 +584,9 @@ class ExportModeSelect(FranklinSelectBase):
             return
 
         try:
-            current_mode, limit_kw = await _read_export_settings(self._client)
+            current_mode, limit_kw = await cloud.read_cloud(
+                lambda: _read_export_settings(self._client)
+            )
         except Exception as err:
             raise HomeAssistantError(
                 f"Cannot switch export mode to {option}: the current export "
@@ -576,7 +607,8 @@ class ExportModeSelect(FranklinSelectBase):
             )
             limit_kw = None
 
-        await _write_export_settings(self._client, option, limit_kw)
+        async with cloud.cloud_write(f"switch export mode to {option}"):
+            await _write_export_settings(self._client, option, limit_kw)
         # Optimistically update local state
         if self.coordinator.data is not None:
             self.coordinator.data["export_mode"] = option

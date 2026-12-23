@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import timedelta
 import logging
 
@@ -29,8 +28,10 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 
-from . import describe_exception, entry_prefix
+from . import describe_exception, entry_gateway, entry_prefix
+from .cloud import READ_ATTEMPTS, read_cloud
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -124,7 +125,7 @@ async def async_setup_entry(
             async_add_entities,
             entry.data[CONF_USERNAME],
             entry.data[CONF_PASSWORD],
-            entry.data.get("gateway_id") or entry.data.get("serial", ""),
+            entry_gateway(entry),
             entry_prefix(entry),
             # Cloud-only entries carry gateway_id but no serial, so falling
             # back keeps entities registry-tracked (renameable, assignable to
@@ -137,6 +138,7 @@ async def async_setup_entry(
             # entities (_2 suffixes) polling a rate-limited API for data we
             # already have locally.
             skip_modbus_duplicates=(conn_type == "both"),
+            config_entry=entry,
         )
 
 
@@ -216,61 +218,38 @@ _MODBUS_DUPLICATE_SENSOR_CLASSES = (
 )
 
 
-# Retry budget for one coordinator refresh.
-_FETCH_RETRIES = 3
-_FETCH_RETRY_DELAY = 2  # seconds
-
-
 async def _fetch_stats(
     client,
     cache: "StaleDataCache",
     *,
     tolerate_stale_data: bool,
-    retries: int = _FETCH_RETRIES,
-    delay: float = _FETCH_RETRY_DELAY,
+    retries: int = READ_ATTEMPTS,
+    delay: float | None = None,
 ) -> franklinwh.Stats:
     """Fetch stats from the cloud API, retrying transient failures.
 
-    Extracted from the coordinator closure so it can be tested directly.
-
-    The final `except Exception` is deliberate. franklinwh raises a documented
-    set of exceptions, but it also has bugs: get_stats() does
-    `data = info["runtimeData"]` and only then checks `if data is None`, so an
-    API reply of `result: null` raises TypeError one line before the guard
-    (reported on richo/homeassistant-franklinwh#82). Without a catch-all that
-    surfaces as "Unexpected error fetching franklinwh data", skips the retries,
-    and ignores a usable cached value. A bad reply from a remote API is a
-    transient condition whatever the library does with it.
+    Extracted from the coordinator closure so it can be tested directly. A
+    refused login is not transient: it raises ConfigEntryAuthFailed at once and
+    is never papered over with cached values.
     """
-    _LOGGER.debug("Fetching latest data from FranklinWH")
-    last_error = None
-    for attempt in range(retries):
-        if attempt > 0:
-            await asyncio.sleep(delay)
-        try:
-            data = await client.get_stats()
-        except Exception as e:  # noqa: BLE001 - see docstring
-            # Per-attempt failures are routine (null replies, timeouts) and
-            # were logging 4 warnings per blip. Keep them at debug; only the
-            # final outcome is worth a warning.
-            last_error = describe_exception(e)
-            _LOGGER.debug("Attempt %d/%d failed: %s", attempt + 1, retries, last_error)
-        else:
-            if attempt > 0:
-                _LOGGER.debug("Fetched data on attempt %d/%d", attempt + 1, retries)
-            cache.store(data)
-            return data
+    try:
+        data = await read_cloud(client.get_stats, attempts=retries, delay=delay)
+    except franklinwh.CREDENTIAL_ERRORS as err:
+        raise ConfigEntryAuthFailed(describe_exception(err)) from err
+    except Exception as err:  # noqa: BLE001 - any bad reply is a failed poll
+        last_error = describe_exception(err)
+    else:
+        cache.store(data)
+        return data
 
     if tolerate_stale_data and cache.is_populated():
         _LOGGER.warning(
-            "Could not fetch data from FranklinWH after %d attempts (%s); "
-            "serving the last good value",
-            retries, last_error,
+            "Could not fetch data from FranklinWH (%s); serving the last good value",
+            last_error,
         )
         return cache.data()
 
-    _LOGGER.warning("Failed to fetch data from FranklinWH after %d attempts (%s)", retries, last_error)
-    raise UpdateFailed(f"Failed to fetch data from FranklinWH after {retries} attempts.")
+    raise UpdateFailed(f"Failed to fetch data from FranklinWH ({last_error})")
 
 
 async def _async_add_cloud_sensors(
@@ -285,6 +264,7 @@ async def _async_add_cloud_sensors(
     *,
     tolerate_stale_data: bool,
     skip_modbus_duplicates: bool,
+    config_entry: ConfigEntry | None = None,
 ) -> None:
     """Build the cloud client, coordinator and sensor entities.
 
@@ -306,6 +286,7 @@ async def _async_add_cloud_sensors(
     coordinator = DataUpdateCoordinator[franklinwh.Stats](
         hass,
         _LOGGER,
+        config_entry=config_entry,
         name="franklinwh",
         update_method=_update_data,
         update_interval=update_interval,

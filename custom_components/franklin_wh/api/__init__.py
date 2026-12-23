@@ -2,14 +2,17 @@
 
 Base: upstream main @ 77504d8 (2026-08-15), MIT licensed. Local changes, all
 marked in client.py: a None guard in get_stats(), set_mode_reserve() from
-upstream PR #37, and the installer-only /manage/ endpoint removed. To sync,
-diff against that upstream commit.
+upstream PR #37, the installer-only /manage/ endpoint removed, one login shared
+by parallel requests, a refused login remembered, an explicit timeout, and
+debug logging without private data (debug_log.py). To sync, diff against that
+upstream commit.
 """
 
-from .constants import DEFAULT_URL_BASE
+from .constants import DEFAULT_TIMEOUT, DEFAULT_URL_BASE
 from .client import (
     AccessoryType,
     AccountLockedException,
+    CREDENTIAL_ERRORS,
     Client,
     Current,
     DeviceTimeoutException,
@@ -36,6 +39,8 @@ from .client import (
 )
 
 __all__ = [
+    "CREDENTIAL_ERRORS",
+    "DEFAULT_TIMEOUT",
     "DEFAULT_URL_BASE",
     "AccessoryType",
     "AccountLockedException",

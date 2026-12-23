@@ -30,6 +30,9 @@ class FakeCoordinator:
         self.last_update_success = True
         self.refreshed = 0
 
+    def expect_change(self):
+        pass
+
     async def async_refresh(self):
         self.refreshed += 1
 

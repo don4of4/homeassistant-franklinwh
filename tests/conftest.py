@@ -28,6 +28,14 @@ def run(coro):
     return asyncio.run(coro)
 
 
+@pytest.fixture(autouse=True)
+def no_retry_delay(monkeypatch):
+    """Retries are tested for what they do, not for how long they wait."""
+    from custom_components.franklin_wh import cloud
+
+    monkeypatch.setattr(cloud, "READ_RETRY_DELAY", 0)
+
+
 class FakeEntry:
     """Minimal stand-in for ConfigEntry; the setup paths only read .data."""
 
@@ -76,3 +84,24 @@ def both_entry():
             "serial": "SN987654321",
         }
     )
+
+
+@pytest.fixture
+def cloud_server():
+    """Factory for a FakeCloud that every client built during the test talks to."""
+    import httpx
+
+    from custom_components.franklin_wh import api
+    from fake_cloud import FakeCloud
+
+    before = api.HttpClientFactory.factory
+
+    def start(**kwargs):
+        server = FakeCloud(**kwargs)
+        api.HttpClientFactory.set_client_factory(
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(server))
+        )
+        return server
+
+    yield start
+    api.HttpClientFactory.factory = before

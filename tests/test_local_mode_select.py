@@ -65,7 +65,7 @@ class FakeCoordinator:
         self.data = data
         self.refreshes = 0
 
-    async def async_request_refresh(self):
+    def refresh_soon(self):
         self.refreshes += 1
 
 

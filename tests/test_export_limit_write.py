@@ -37,6 +37,9 @@ class FakeCoordinator:
     def __init__(self):
         self.refreshed = 0
 
+    def expect_change(self):
+        pass
+
     async def async_refresh(self):
         self.refreshed += 1
 
