@@ -3,9 +3,10 @@
 Base: upstream main @ 77504d8 (2026-08-15), MIT licensed. Local changes, all
 marked in client.py: a None guard in get_stats(), set_mode_reserve() from
 upstream PR #37, the installer-only /manage/ endpoint removed, one login shared
-by parallel requests, a refused login remembered, an explicit timeout, and
-debug logging without private data (debug_log.py). To sync, diff against that
-upstream commit.
+by parallel requests, a refused login remembered, an explicit timeout, debug
+logging without private data (debug_log.py), mode and circuit changes that
+check what they send and what comes back, and circuit state from SwNMode. To
+sync, diff against that upstream commit.
 """
 
 from .constants import DEFAULT_TIMEOUT, DEFAULT_URL_BASE
@@ -13,6 +14,7 @@ from .client import (
     AccessoryType,
     AccountLockedException,
     CREDENTIAL_ERRORS,
+    ChangeQueuedException,
     Client,
     Current,
     DeviceTimeoutException,
@@ -28,7 +30,9 @@ from .client import (
     MODE_SELF_CONSUMPTION,
     MODE_TIME_OF_USE,
     Mode,
+    NoSuchModeException,
     PermissionDeniedException,
+    RequestRefusedException,
     Stats,
     SwitchState,
     TokenExpiredException,
@@ -44,6 +48,7 @@ __all__ = [
     "DEFAULT_URL_BASE",
     "AccessoryType",
     "AccountLockedException",
+    "ChangeQueuedException",
     "Client",
     "Current",
     "DeviceTimeoutException",
@@ -59,7 +64,9 @@ __all__ = [
     "MODE_SELF_CONSUMPTION",
     "MODE_TIME_OF_USE",
     "Mode",
+    "NoSuchModeException",
     "PermissionDeniedException",
+    "RequestRefusedException",
     "Stats",
     "SwitchState",
     "TokenExpiredException",

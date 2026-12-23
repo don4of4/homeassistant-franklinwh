@@ -21,6 +21,7 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -38,6 +39,15 @@ _LOGGER = logging.getLogger(__name__)
 # limited, and a toggle refreshes immediately anyway.
 DEFAULT_UPDATE_INTERVAL = 300
 CIRCUIT_COUNT = 3
+
+# One circuit at a time. A change sends the settings of all circuits back, so a
+# second one must not start from settings read before the first was stored.
+PARALLEL_UPDATES = 1
+
+# Waits between the reads that check a change. The relay takes 3 to 5 seconds
+# and the reported state up to 30 (richo/homeassistant-franklinwh#62).
+CONFIRM_DELAYS = (1, 2, 3, 4, 5, 5, 5)  # seconds
+CONFIRM_LIMIT = 28  # seconds, reads included
 
 PLATFORM_SCHEMA = SWITCH_PLATFORM_SCHEMA.extend(
     {
@@ -101,8 +111,16 @@ async def async_setup_entry(
     # Side by side: one after the other could exceed the 60 seconds Home
     # Assistant waits for a platform.
     layout, _ = await asyncio.gather(
-        _async_read_circuit_layout(client), coordinator.async_refresh()
+        _async_read_circuit_layout(client),
+        coordinator.async_refresh(),
+        return_exceptions=True,
     )
+    if isinstance(layout, BaseException):
+        # Do not guess: separate switches for circuits that are merged would
+        # come with their own entity ids and could never be used.
+        raise PlatformNotReady(
+            f"Could not read the smart circuits ({describe_exception(layout)})"
+        ) from layout
     async_add_entities(
         [
             SmartCircuitSwitch(coordinator, client, entry_prefix(entry), unique_id, name, indices)
@@ -113,11 +131,7 @@ async def async_setup_entry(
 
 async def _async_read_circuit_layout(client) -> list[tuple[str, list[int]]]:
     """Return (name, indices) per entity, using the gateway's circuit names."""
-    try:
-        status = await cloud.read_cloud(client._switch_status)
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Could not read circuit names (%s); using defaults", describe_exception(err))
-        status = {}
+    status = await cloud.read_cloud(client._switch_status)
     names = [
         status.get(f"Sw{n}Name") or f"Smart Circuit {n}" for n in range(1, CIRCUIT_COUNT + 1)
     ]
@@ -142,6 +156,12 @@ async def _async_build(hass, username, password, gateway, update_interval, confi
         update_interval=update_interval,
     )
     return client, coordinator
+
+
+def _has_schedule(status: dict, index: int) -> bool:
+    """Whether a time schedule is active on the circuit."""
+    slots = status.get(f"Sw{index + 1}TimeEn")
+    return any(slots) if isinstance(slots, list) else bool(slots)
 
 
 class SmartCircuitSwitch(
@@ -193,4 +213,44 @@ class SmartCircuitSwitch(
             desired[i] = value
         async with self.coordinator.write(f"turn {'on' if value else 'off'} the circuit"):
             await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
-        await self.coordinator.async_refresh()
+            state = await self._async_read_back(value)
+        self.coordinator.confirmed(state)
+
+    async def _async_read_back(self, value: bool) -> franklinwh.SwitchState:
+        """Return the circuit states once ours is `value`; raise if it never is.
+
+        The gateway acknowledges a change before, and even without, applying it.
+        """
+        status: dict | None = None
+        problem = ""
+        try:
+            async with asyncio.timeout(CONFIRM_LIMIT):
+                for delay in CONFIRM_DELAYS:
+                    await asyncio.sleep(delay)
+                    try:
+                        latest = await self._client._switch_status()
+                        state = await self._client.get_smart_switch_state(latest)
+                    except Exception as err:  # noqa: BLE001 - any bad reply: ask again
+                        problem = describe_exception(err)
+                        continue
+                    status = latest
+                    if all(state[i] is value for i in self._indices):
+                        return state
+        except TimeoutError:
+            problem = problem or "no answer in time"
+        word = "on" if value else "off"
+        if status is None:
+            raise HomeAssistantError(
+                f"The gateway accepted the command to turn {word} the circuit, but its "
+                f"state could not be read back ({problem}). It may have worked."
+            )
+        message = (
+            f"The gateway accepted the command to turn {word} the circuit, "
+            "but the circuit did not change."
+        )
+        if any(_has_schedule(status, i) for i in self._indices):
+            message += (
+                " A time schedule is active on this circuit, which may be the reason."
+                " You can turn the schedule off in the FranklinWH app."
+            )
+        raise HomeAssistantError(message)

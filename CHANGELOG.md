@@ -8,6 +8,12 @@
 - Cloud requests wait up to 20 seconds instead of 5, and the operating mode, export and circuit controls retry like the sensors do. They keep their last value through three failed polls before they become unavailable. #7.
 - A control that fails raises an error that names the reason. A change that timed out is not sent again.
 - Debug logging no longer contains the login token, gateway ID or names, and is found under `custom_components.franklin_wh`. The old logger name `franklinwh` is gone.
+- Changing the operating mode through the cloud sends nothing when the gateway's profile or Storm Hedge setting cannot be read. It used to send a fixed profile ID and turn Storm Hedge on. A change the server rejects or only queues is now an error, not shown as done.
+- Smart circuits: the switch waits until the gateway shows the new state, up to about 30 seconds, and raises an error if it does not. A refused or ignored command used to look like nothing had happened. If a time schedule is active on the circuit, the error says so. #6.
+- Smart circuits: only the circuit you switch is marked as changed, several changes are sent one after the other, and the state comes from the field the app follows.
+- Smart circuits that cannot be read at startup are added once the gateway answers. They used to be added as three separate circuits, which is wrong when 1 and 2 are merged.
+- An export mode this integration does not know is shown as unknown. It was taken for `solar_only`, which the next export-limit change then wrote to the gateway.
+- Local solar power up to 50 kW is reported. Everything above 25 kW was shown as 0.
 
 ## 2026.12.1
 - `Operating Mode` only offers the modes your gateway has a programme for (known when the mode is read locally).

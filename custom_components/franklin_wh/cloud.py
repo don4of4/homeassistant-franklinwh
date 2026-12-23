@@ -25,7 +25,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from . import describe_exception
-from .api import CREDENTIAL_ERRORS
+from .api import CREDENTIAL_ERRORS, ChangeQueuedException
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,6 +89,11 @@ async def _readable_errors(action: str) -> AsyncIterator[None]:
         raise HomeAssistantError(
             f"Could not {action}: FranklinWH did not answer in time "
             f"({type(err).__name__}). The change may still have been applied."
+        ) from err
+    except ChangeQueuedException as err:
+        raise HomeAssistantError(
+            f"Could not {action} yet: the gateway is offline. FranklinWH has queued "
+            f"the change and may apply it later ({err})."
         ) from err
     except Exception as err:
         raise HomeAssistantError(f"Could not {action}: {describe_exception(err)}") from err
@@ -165,7 +170,7 @@ class CloudCoordinator[T](DataUpdateCoordinator[T]):
         `values` go into the data once the write has succeeded. Without them,
         or after a failure, the last value is no longer trusted: if the next
         read fails too, the entity becomes unavailable instead of showing the
-        state from before the write.
+        state from before the write. A failure also asks for that read.
 
         Writes are not repeated: after a timeout the first one may have worked.
         """
@@ -174,6 +179,9 @@ class CloudCoordinator[T](DataUpdateCoordinator[T]):
             async with _readable_errors(action):
                 yield
             known = bool(values) and self.data is not None
+        except HomeAssistantError:
+            self.refresh_soon()
+            raise
         finally:
             if known:
                 self.applied(**values)
@@ -186,6 +194,11 @@ class CloudCoordinator[T](DataUpdateCoordinator[T]):
         self._writes += 1
         if self.data is not None:
             self.data.update(values)
+
+    def confirmed(self, data: T) -> None:
+        """Take over a complete state that was read back during a write()."""
+        self._missed = 0
+        self.async_set_updated_data(data)
 
     def refresh_soon(self) -> None:
         """Refresh without making the caller wait for the cloud.

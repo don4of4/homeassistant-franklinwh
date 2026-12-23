@@ -193,13 +193,14 @@ async def _read_reserve_for_mode(client, mode: str) -> int | None:
         return None
 
 
-async def _read_export_settings(client) -> tuple[str, float | None]:
+async def _read_export_settings(client) -> tuple[str | None, float | None]:
     """Read the current grid export mode and limit from the API.
 
-    Returns (export_mode, limit_kw) where limit_kw is None for unlimited.
+    Returns (export_mode, limit_kw) where export_mode is None if the gateway
+    reports one we do not know, and limit_kw is None for unlimited.
     """
     settings = await client.get_export_settings()
-    mode = settings.mode.name.lower()
+    mode = settings.mode.name.lower() if settings.mode else None
     return mode, settings.limit_kw
 
 
@@ -406,6 +407,13 @@ class FranklinSelectBase(
         )
 
 
+def _no_programme(option: str) -> ServiceValidationError:
+    return ServiceValidationError(
+        f"Cannot switch to {option}: this aGate has no programme "
+        "for that mode. Add it in the FranklinWH app first."
+    )
+
+
 class OperatingModeSelect(FranklinSelectBase):
     """Select entity for the FranklinWH operating mode.
 
@@ -485,10 +493,7 @@ class OperatingModeSelect(FranklinSelectBase):
                 if err.stage == "unsupported":
                     # A user-input problem, not a fault: no stack trace, and
                     # the UI shows the sentence as written.
-                    raise ServiceValidationError(
-                        f"Cannot switch to {option}: this aGate has no programme "
-                        "for that mode. Add it in the FranklinWH app first."
-                    ) from err
+                    raise _no_programme(option) from err
                 _LOGGER.warning(
                     "Local mode change to %s failed (%s) - trying the cloud",
                     option, err,
@@ -526,12 +531,16 @@ class OperatingModeSelect(FranklinSelectBase):
 
         # set_mode reads the gateway's TOU settings and carries the profile id,
         # oldIndex and Storm Hedge (stromEn) through, so nothing else changes.
+        # It raises if it cannot read them or if the change is not accepted.
         _LOGGER.info("Changing operating mode to %s (reserve SOC %s%%)", option, soc)
         mode = factory(soc=soc)
         # Optimistically update local state — the device takes a moment to
         # apply the change so an immediate API read-back may not reflect it yet.
         async with self.coordinator.write(f"switch to {option}", operating_mode=option):
-            await self._client.set_mode(mode)
+            try:
+                await self._client.set_mode(mode)
+            except franklinwh.NoSuchModeException as err:
+                raise _no_programme(option) from err
         self.async_write_ha_state()
 
 

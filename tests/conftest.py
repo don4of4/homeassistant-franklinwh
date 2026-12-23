@@ -33,9 +33,12 @@ def run(coro):
 @pytest.fixture(autouse=True)
 def no_retry_delay(monkeypatch):
     """Retries are tested for what they do, not for how long they wait."""
-    from custom_components.franklin_wh import cloud
+    from custom_components.franklin_wh import cloud, switch
+    from custom_components.franklin_wh.api import client
 
     monkeypatch.setattr(cloud, "READ_RETRY_DELAY", 0)
+    monkeypatch.setattr(client, "TOU_RETRY_DELAY", 0)
+    monkeypatch.setattr(switch, "CONFIRM_DELAYS", (0,) * len(switch.CONFIRM_DELAYS))
 
 
 class FakeCoordinator(CloudCoordinator):
@@ -49,6 +52,9 @@ class FakeCoordinator(CloudCoordinator):
 
     async def async_refresh(self):
         self.refreshed += 1
+
+    def async_set_updated_data(self, data):
+        self.data = data
 
     def refresh_soon(self):
         self.refreshed += 1

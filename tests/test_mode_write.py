@@ -93,7 +93,7 @@ def test_refuses_to_write_when_the_reserve_is_unreadable():
 
 
 def test_selecting_the_current_mode_writes_nothing():
-    """Every set_mode also forces Storm Hedge on, so a no-op must not write."""
+    """Nothing to change, so nothing to risk."""
     client = FakeClient(DEVICE)
     run(make_entity(client, "self_consumption").async_select_option("self_consumption"))
     assert client.modes_set == []
@@ -117,8 +117,11 @@ def test_payload_still_carries_the_soc_we_chose():
     """End-to-end through the library's payload builder."""
     client = FakeClient(DEVICE)
     run(make_entity(client, "time_of_use").async_select_option("self_consumption"))
-    payload = client.modes_set[0].payload("GW1")
+    mode = client.modes_set[0]
+    # The real set_mode fills this from the gateway first (test_control_writes.py).
+    with pytest.raises(ValueError, match="stromEn"):
+        mode.payload("GW1")
+    mode.stromEn = 0
+    payload = mode.payload("GW1")
     assert payload["soc"] == "33"
-    # A bare Mode defaults stromEn to "1"; the real set_mode fills it from the
-    # gateway's TOU settings first (covered in test_api_client.py).
-    assert payload["stromEn"] == "1"
+    assert payload["stromEn"] == "0"

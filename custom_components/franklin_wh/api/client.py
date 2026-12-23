@@ -144,8 +144,11 @@ class ExportMode(Enum):
     NO_EXPORT = 3
 
     @staticmethod
-    def from_flag(value: int) -> ExportMode:
+    def from_flag(value: int) -> ExportMode | None:
         """Convert a gridFeedMaxFlag API value to an ExportMode.
+
+        None for a value we do not know. Guessing a mode here would write the
+        guess to the gateway the next time the export limit is changed.
 
         Parameters
         ----------
@@ -154,13 +157,13 @@ class ExportMode(Enum):
 
         Returns:
         -------
-        ExportMode
+        ExportMode | None
             The corresponding ExportMode.
         """
         try:
             return ExportMode(value)
         except ValueError:
-            return ExportMode.SOLAR_ONLY
+            return None
 
 
 @dataclass
@@ -168,11 +171,11 @@ class ExportSettings:
     """Current grid export configuration for the FranklinWH gateway.
 
     Attributes:
-        mode: The active export mode.
+        mode: The active export mode, or None if the gateway reports an unknown one.
         limit_kw: Export power cap in kW, or None if unlimited.
     """
 
-    mode: ExportMode
+    mode: ExportMode | None
     limit_kw: float | None
 
 
@@ -335,9 +338,8 @@ class Mode:
         self.currendId = None
         self.workMode = None
         # oldIndex differs per mode (issue #28); stromEn is the Storm Hedge toggle
-        # and must not be forced on (issue #8). Both default to None so that
-        # set_mode() can fill them from the gateway's own tou list, which is more
-        # robust than any constant: profile ids are per-account, not universal.
+        # and must not be forced on (issue #8). set_mode() fills them from the
+        # gateway's own tou list; payload() refuses to invent them.
         self.oldIndex = None
         self.stromEn = None
 
@@ -354,14 +356,16 @@ class Mode:
         dict
             The payload dictionary for the API request.
         """
+        for field in ("currendId", "oldIndex", "stromEn", "workMode"):
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} is not known")
         return {
             "currendId": str(self.currendId),
             "gatewayId": gateway,
             "lang": "EN_US",
-            "oldIndex": str(self.oldIndex if self.oldIndex is not None else 1),
+            "oldIndex": str(self.oldIndex),
             "soc": str(self.soc),
-            # Preserve the user's Storm Hedge setting rather than enabling it.
-            "stromEn": str(self.stromEn if self.stromEn is not None else 1),
+            "stromEn": str(self.stromEn),
             "workMode": str(self.workMode),
         }
 
@@ -429,8 +433,34 @@ class InvalidDataException(Exception):
     """raised when the API returns data that is structurally invalid"""
 
 
+class RequestRefusedException(Exception):
+    """raised when the server or the gateway refused a change."""
+
+
+class ChangeQueuedException(Exception):
+    """raised when the server kept a change for later because the gateway is offline."""
+
+
+class NoSuchModeException(Exception):
+    """raised when the gateway has no profile for the requested operating mode."""
+
+
 class PermissionDeniedException(Exception):
     """raised when the API returns code 181 (Operation without permission), typically when polling for an optional accessory (Smart Circuit, V2L) that is not provisioned on the account."""
+
+
+def _raise_unless_accepted(reply: dict) -> None:
+    """Raise if the server did not carry out a change."""
+    code, message = reply.get("code"), reply.get("message") or "no reason given"
+    if code == 176:
+        # Meaning taken from david2069/franklinwh-cloud, not seen here.
+        raise ChangeQueuedException(message)
+    if code != 200:
+        raise RequestRefusedException(f"{code}: {message}")
+
+
+# Pause before asking again for a tou list that came back empty.
+TOU_RETRY_DELAY = 2  # seconds
 
 
 class HttpClientFactory:
@@ -655,16 +685,21 @@ class Client(HttpClientFactory):
         # {"code":200,"message":"Query success!","result":[],"success":true,"total":0}
         return (await self._get(url))["result"]
 
-    async def get_smart_switch_state(self) -> SwitchState:
-        """Get the current state of the smart switches."""
-        # TODO(richo) This API is super in flux, both because of how vague the
-        # underlying API is and also trying to figure out what to do with
-        # inconsistency.
-        # Whether this should use the _switch_status() API is super unclear.
-        # Maybe I will reach out to FranklinWH once I have published.
-        status = await self._status()
-        switches = [x == 1 for x in status["pro_load"]]
-        return SwitchState(switches)
+    async def get_smart_switch_state(self, status: dict | None = None) -> SwitchState:
+        """Get the current state of the smart switches.
+
+        Read from SwNMode (command 311), which followed the app where pro_load
+        (command 203) did not, according to david2069/franklinwh-cloud.
+        pro_load is used for a circuit whose SwNMode is missing or is neither
+        on nor off. Pass `status` to use a _switch_status() you already have.
+        """
+        if status is None:
+            status = await self._switch_status()
+        switches = [status.get(f"Sw{n}Mode") for n in (1, 2, 3)]
+        if any(x not in (0, 1) for x in switches):
+            loads = (await self._status())["pro_load"]
+            switches = [x if x in (0, 1) else loads[i] for i, x in enumerate(switches)]
+        return SwitchState([x == 1 for x in switches])
 
     async def set_smart_switch_state(self, state: SwitchState):
         """Set the state of the smart circuits.
@@ -672,12 +707,19 @@ class Client(HttpClientFactory):
         Setting a value in the state tuple to True will turn on that circuit,
         setting to False will turn it off. Setting to None will make it
         unchanged.
+
+        Raises RequestRefusedException if the gateway says no. Returning is not
+        proof of success: the gateway also acknowledges changes it then drops,
+        so read the state back.
         """
 
         payload = await self._switch_status()
+        if not payload or "SwMerge" not in payload:
+            # The whole block is sent back, so do not build on an empty one.
+            raise InvalidDataException("the gateway did not report its circuit settings")
         payload["opt"] = 1
-        payload.pop("modeChoose")
-        payload.pop("result")
+        payload.pop("modeChoose", None)
+        payload.pop("result", None)
 
         if payload["SwMerge"] == 1:
             if state[0] != state[1]:
@@ -685,15 +727,16 @@ class Client(HttpClientFactory):
                     "Smart switches 1 and 2 are merged! Setting them to different values could do bad things to your house. Aborting."
                 )
 
-        def set_value(keys, value):
-            for k in keys:
-                payload[k] = value
-
         for i in range(3):
             sw = i + 1
+            msg_type = f"Sw{sw}MsgType"
+            # What kind of change this is for the circuit: 0 none, 1 on/off,
+            # 2 schedule. One left over from an earlier change must not be sent
+            # again for a circuit that is to stay as it is.
+            if msg_type in payload:
+                payload[msg_type] = 0
             if state[i] is not None:
                 mode = f"Sw{sw}Mode"
-                msg_type = f"Sw{sw}MsgType"
                 pro_load = f"Sw{sw}ProLoad"
 
                 payload[msg_type] = 1
@@ -702,7 +745,12 @@ class Client(HttpClientFactory):
 
         wire_payload = self._build_payload(311, payload)
         data = (await self._mqtt_send(wire_payload))["result"]["dataArea"]
-        return json.loads(data)
+        reply = json.loads(data) or {}
+        if reply.get("result") not in (0, None):
+            raise RequestRefusedException(
+                f"the gateway refused the change (result {reply['result']})"
+            )
+        return reply
 
     # Sends a 203 which is a high level status
     async def _status(self):
@@ -724,7 +772,12 @@ class Client(HttpClientFactory):
         return json.loads(data)
 
     async def set_mode(self, mode):
-        """Set the operating mode of the FranklinWH gateway."""
+        """Set the operating mode of the FranklinWH gateway.
+
+        Sends nothing unless the gateway's own profile for the mode and its
+        Storm Hedge setting could be read, and raises if the server does not
+        accept the change.
+        """
         # Time of use:
         # currendId=9322&gatewayId=___&lang=EN_US&oldIndex=3&soc=15&stromEn=1&workMode=1
 
@@ -733,20 +786,32 @@ class Client(HttpClientFactory):
 
         # Self consumption
         # currendId=9323&gatewayId=___&lang=EN_US&oldIndex=2&soc=20&stromEn=1&workMode=2
-        settings = await self.get_tou_settings()
+        try:
+            settings = await self.get_tou_settings()
+        except InvalidDataException:
+            # An empty answer is usually gone on the next try.
+            await asyncio.sleep(TOU_RETRY_DELAY)
+            settings = await self.get_tou_settings()
         profile = settings["profiles"].get(mode.workMode)
-        if profile:
-            # Prefer the gateway's own values over the class constants: ids differ
-            # per account, and oldIndex ships alongside the profile that owns it.
-            mode.currendId = profile.get("id", mode.currendId)
-            if profile.get("oldIndex") is not None:
-                mode.oldIndex = profile["oldIndex"]
-        if mode.stromEn is None and settings["stromEn"] is not None:
+        if profile is None:
+            raise NoSuchModeException(
+                f"the gateway has no {WORK_MODE_TO_NAME.get(mode.workMode, mode.workMode)} profile"
+            )
+        # Use the gateway's own values, not the class constants: ids differ per
+        # account, and oldIndex ships alongside the profile that owns it.
+        mode.currendId = profile.get("id")
+        if mode.currendId is None:
+            raise InvalidDataException("the gateway's profile for this mode has no id")
+        if profile.get("oldIndex") is not None:
+            mode.oldIndex = profile["oldIndex"]
+        if mode.stromEn is None:
             mode.stromEn = settings["stromEn"]
+        if mode.stromEn is None:
+            raise InvalidDataException("the gateway did not report its Storm Hedge setting")
 
         url = DEFAULT_URL_BASE + "hes-gateway/terminal/tou/updateTouMode"
         payload = mode.payload(self.gateway)
-        await self._post_form(url, payload)
+        _raise_unless_accepted(await self._post_form(url, payload))
 
     async def get_tou_settings(self):
         """Fetch the gateway's tou profile list, the active profile, and stromEn.
@@ -754,11 +819,19 @@ class Client(HttpClientFactory):
         This is the authoritative source for everything set_mode() needs to send:
         the profile ids are per-account (not the 9322/9323/9324 constants), oldIndex
         differs per mode, and stromEn is the user's Storm Hedge setting.
+
+        Raises InvalidDataException if there is no list in the reply, which
+        happens now and then.
         """
         url = self.url_base + "hes-gateway/terminal/tou/getGatewayTouListV2"
-        res = (await self._post(url, None, {"showType": 1})).get("result") or {}
+        reply = await self._post(url, None, {"showType": 1})
+        res = reply.get("result")
+        if reply.get("code") != 200 or not res or not res.get("list"):
+            raise InvalidDataException(
+                f"no operating mode list in the reply ({reply.get('code')}: {reply.get('message')})"
+            )
         active = res.get("currendId")
-        profiles = {m.get("workMode"): m for m in res.get("list", [])}
+        profiles = {m.get("workMode"): m for m in res["list"]}
         return {"active_id": active, "profiles": profiles, "stromEn": res.get("stromEn")}
 
     async def get_mode(self):
