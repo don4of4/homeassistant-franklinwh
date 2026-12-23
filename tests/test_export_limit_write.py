@@ -5,7 +5,7 @@ tests pin that the mode survives and that the unlimited sentinel is deliberate
 rather than accidental.
 """
 
-from conftest import run
+from conftest import FakeCoordinator, run
 
 from custom_components.franklin_wh import number as number_mod
 
@@ -31,17 +31,6 @@ class FakeClient:
 
     async def set_export_settings(self, mode, limit_kw=None):
         self.writes.append({"mode": mode, "limit_kw": limit_kw})
-
-
-class FakeCoordinator:
-    def __init__(self):
-        self.refreshed = 0
-
-    def expect_change(self):
-        pass
-
-    async def async_refresh(self):
-        self.refreshed += 1
 
 
 def make_entity(client, max_kw=10.0):

@@ -7,7 +7,7 @@ is no local connection or it fails.
 """
 
 import pytest
-from conftest import run
+from conftest import FakeCoordinator, run
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -58,15 +58,6 @@ class FakeCloud:
 
     async def set_mode(self, mode):
         self.modes_set.append(mode)
-
-
-class FakeCoordinator:
-    def __init__(self, data):
-        self.data = data
-        self.refreshes = 0
-
-    def refresh_soon(self):
-        self.refreshes += 1
 
 
 def make_entity(cloud, local, current="time_of_use"):
@@ -156,7 +147,7 @@ def test_mode_change_goes_local_and_never_touches_the_cloud():
     assert local.sets == ["emergency_backup"]
     assert cloud.modes_set == [] and cloud.calls == [], "no cloud login, no reserve read"
     assert entity.coordinator.data["operating_mode"] == "emergency_backup"
-    assert entity.coordinator.refreshes == 1
+    assert entity.coordinator.refreshed == 1
 
 
 def test_local_failure_falls_back_to_the_cloud_with_the_modes_own_reserve():

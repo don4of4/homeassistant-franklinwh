@@ -62,7 +62,7 @@ async def _read_export_settings(client) -> tuple[str, float | None]:
     return mode, settings.limit_kw
 
 
-async def _write_export_limit(client, limit_kw: float | None) -> None:
+async def _write_export_limit(client, coordinator, limit_kw: float | None) -> None:
     """Write the grid export power limit, preserving the current export mode."""
     try:
         settings = await cloud.read_cloud(client.get_export_settings)
@@ -71,7 +71,7 @@ async def _write_export_limit(client, limit_kw: float | None) -> None:
             "Cannot set the export limit: the current export mode could not be "
             f"read ({describe_exception(err)}), and it has to be sent along."
         ) from err
-    async with cloud.cloud_write("set the export limit"):
+    async with coordinator.write("set the export limit"):
         await client.set_export_settings(settings.mode, limit_kw)
 
 
@@ -246,6 +246,5 @@ class ExportLimitNumber(
         else:
             limit_kw = value
 
-        self.coordinator.expect_change()
-        await _write_export_limit(self._client, limit_kw)
+        await _write_export_limit(self._client, self.coordinator, limit_kw)
         await self.coordinator.async_refresh()

@@ -497,9 +497,7 @@ class OperatingModeSelect(FranklinSelectBase):
                 _LOGGER.info(
                     "Operating mode changed to %s over the local connection", option
                 )
-                if self.coordinator.data is not None:
-                    self.coordinator.data["operating_mode"] = option
-                    self.coordinator.data["mode_source"] = "local"
+                self.coordinator.applied(operating_mode=option, mode_source="local")
                 self.async_write_ha_state()
                 # Already confirmed by the aGate. The refresh also asks the
                 # cloud for the export settings, and an automation should not
@@ -530,12 +528,10 @@ class OperatingModeSelect(FranklinSelectBase):
         # oldIndex and Storm Hedge (stromEn) through, so nothing else changes.
         _LOGGER.info("Changing operating mode to %s (reserve SOC %s%%)", option, soc)
         mode = factory(soc=soc)
-        async with cloud.cloud_write(f"switch to {option}"):
-            await self._client.set_mode(mode)
         # Optimistically update local state — the device takes a moment to
         # apply the change so an immediate API read-back may not reflect it yet.
-        if self.coordinator.data is not None:
-            self.coordinator.data["operating_mode"] = option
+        async with self.coordinator.write(f"switch to {option}", operating_mode=option):
+            await self._client.set_mode(mode)
         self.async_write_ha_state()
 
 
@@ -607,9 +603,7 @@ class ExportModeSelect(FranklinSelectBase):
             )
             limit_kw = None
 
-        async with cloud.cloud_write(f"switch export mode to {option}"):
-            await _write_export_settings(self._client, option, limit_kw)
         # Optimistically update local state
-        if self.coordinator.data is not None:
-            self.coordinator.data["export_mode"] = option
+        async with self.coordinator.write(f"switch export mode to {option}", export_mode=option):
+            await _write_export_settings(self._client, option, limit_kw)
         self.async_write_ha_state()

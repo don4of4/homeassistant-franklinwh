@@ -6,7 +6,7 @@ import logging
 
 import httpx
 import pytest
-from conftest import run
+from conftest import FakeCoordinator, run
 from fake_cloud import reply
 
 from homeassistant.core import HomeAssistant
@@ -154,7 +154,8 @@ def test_a_failed_read_after_a_write_does_not_show_the_old_state():
 
         c = coordinator(HomeAssistant("/tmp"), read)
         await c.async_refresh()
-        c.expect_change()
+        async with c.write("change it"):
+            pass
         await c.async_refresh()
         assert not c.last_update_success
 
@@ -215,7 +216,7 @@ def bare(cls, client, data):
     entity = cls.__new__(cls)
     entity._client = client
     entity.async_write_ha_state = lambda: None
-    entity.coordinator = type("C", (), {"data": data, "expect_change": lambda self: None})()
+    entity.coordinator = FakeCoordinator(data)
     return entity
 
 

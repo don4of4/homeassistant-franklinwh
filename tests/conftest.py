@@ -22,6 +22,8 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # makes `custom_components.franklin_wh` importable
 
+from custom_components.franklin_wh.cloud import CloudCoordinator  # noqa: E402
+
 
 def run(coro):
     """Run a coroutine to completion (stands in for pytest-asyncio)."""
@@ -34,6 +36,22 @@ def no_retry_delay(monkeypatch):
     from custom_components.franklin_wh import cloud
 
     monkeypatch.setattr(cloud, "READ_RETRY_DELAY", 0)
+
+
+class FakeCoordinator(CloudCoordinator):
+    """The real write rules, but refreshes are only counted."""
+
+    def __init__(self, data=None):
+        self.data = data
+        self.last_update_success = True
+        self.refreshed = 0
+        self._missed = self._writes = 0
+
+    async def async_refresh(self):
+        self.refreshed += 1
+
+    def refresh_soon(self):
+        self.refreshed += 1
 
 
 class FakeEntry:

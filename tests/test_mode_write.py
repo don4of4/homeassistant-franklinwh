@@ -8,7 +8,7 @@ set_mode duly wrote to the battery.
 """
 
 import pytest
-from conftest import run
+from conftest import FakeCoordinator, run
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -27,14 +27,6 @@ class FakeClient:
 
     async def set_mode(self, mode):
         self.modes_set.append(mode)
-
-
-class FakeCoordinator:
-    def __init__(self, data):
-        self.data = data
-
-    def async_write_ha_state(self):
-        pass
 
 
 def make_entity(client, current_mode, reserve=None):

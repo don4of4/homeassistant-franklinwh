@@ -6,7 +6,7 @@ bug as the reserve-SOC reset in #82.
 """
 
 import pytest
-from conftest import run
+from conftest import FakeCoordinator, run
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -32,11 +32,6 @@ class FakeClient:
 
     async def set_export_settings(self, mode, limit_kw=None):
         self.writes.append({"mode": mode, "limit_kw": limit_kw})
-
-
-class FakeCoordinator:
-    def __init__(self, data):
-        self.data = data
 
 
 def make_entity(client, current_mode):

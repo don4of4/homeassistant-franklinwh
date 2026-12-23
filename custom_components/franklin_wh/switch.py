@@ -191,7 +191,6 @@ class SmartCircuitSwitch(
         desired: list[bool | None] = [None] * CIRCUIT_COUNT
         for i in self._indices:
             desired[i] = value
-        self.coordinator.expect_change()
-        async with cloud.cloud_write(f"turn {'on' if value else 'off'} the circuit"):
+        async with self.coordinator.write(f"turn {'on' if value else 'off'} the circuit"):
             await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
         await self.coordinator.async_refresh()

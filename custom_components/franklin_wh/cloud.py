@@ -5,6 +5,7 @@ One place for the rules every cloud-backed platform follows:
   - a control keeps its last value through a few failed polls
   - a refused login is never repeated; Home Assistant asks for the password
   - a failed write is reported with a readable reason and never repeated
+  - a poll that a write overlapped is discarded, because it may be out of date
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import logging
+from typing import Any
 
 import httpx
 
@@ -76,11 +78,8 @@ async def read_cloud[T](
 
 
 @asynccontextmanager
-async def cloud_write(action: str) -> AsyncIterator[None]:
-    """Turn any failure of a write into an error a user can read.
-
-    Writes are not repeated: after a timeout the first one may have worked.
-    """
+async def _readable_errors(action: str) -> AsyncIterator[None]:
+    """Turn any failure of a write into an error a user can read."""
     try:
         async with asyncio.timeout(TIME_LIMIT):
             yield
@@ -121,8 +120,12 @@ class CloudCoordinator[T](DataUpdateCoordinator[T]):
         self._label = label
         self._read = read
         self._missed = 0
+        self._writes = 0  # finished writes, successful or not
+        self._refresh_waiting = False
 
     async def _async_update_data(self) -> T:
+        self._refresh_waiting = False
+        writes = self._writes
         try:
             data = await self._read()
         except ConfigEntryAuthFailed:
@@ -145,19 +148,54 @@ class CloudCoordinator[T](DataUpdateCoordinator[T]):
                 reason, self._missed, KEEP_POLLS,
             )
             return self.data
+        if writes != self._writes:
+            self.logger.debug("Discarding %s read during a write", self._label)
+            if self._missed >= KEEP_POLLS:
+                self.refresh_soon()
+            # Otherwise the write's own value is shown until the next poll. An
+            # immediate read may still return the old one.
+            return self.data
         self._missed = 0
         return data
 
-    def expect_change(self) -> None:
-        """Stop trusting the last value, because a write is about to go out.
+    @asynccontextmanager
+    async def write(self, action: str, **values: Any) -> AsyncIterator[None]:
+        """Wrap a cloud write. `action` completes the sentence "Could not ...".
 
-        If the read after it fails, the entity becomes unavailable instead of
-        showing the state from before the write.
+        `values` go into the data once the write has succeeded. Without them,
+        or after a failure, the last value is no longer trusted: if the next
+        read fails too, the entity becomes unavailable instead of showing the
+        state from before the write.
+
+        Writes are not repeated: after a timeout the first one may have worked.
         """
-        self._missed = KEEP_POLLS
+        known = False
+        try:
+            async with _readable_errors(action):
+                yield
+            known = bool(values) and self.data is not None
+        finally:
+            if known:
+                self.applied(**values)
+            else:
+                self._writes += 1
+                self._missed = KEEP_POLLS
+
+    def applied(self, **values: Any) -> None:
+        """Take over values that a write is known to have set."""
+        self._writes += 1
+        if self.data is not None:
+            self.data.update(values)
 
     def refresh_soon(self) -> None:
-        """Refresh without making the caller wait for the cloud."""
+        """Refresh without making the caller wait for the cloud.
+
+        Not async_request_refresh: its debouncer drops the request when a poll
+        is still running ten seconds later. This one waits for that poll.
+        """
+        if self._refresh_waiting:
+            return
+        self._refresh_waiting = True
         self.hass.async_create_task(
-            self.async_request_refresh(), f"{self.name} refresh", eager_start=False
+            self.async_refresh(), f"{self.name} refresh", eager_start=False
         )
