@@ -14,6 +14,10 @@
 - Smart circuits that cannot be read at startup are added once the gateway answers. They used to be added as three separate circuits, which is wrong when 1 and 2 are merged.
 - An export mode this integration does not know is shown as unknown. It was taken for `solar_only`, which the next export-limit change then wrote to the gateway.
 - Local solar power up to 50 kW is reported. Everything above 25 kW was shown as 0.
+- The setup dialog shows its texts and error messages. It showed field names such as `gateway_id`, because Home Assistant reads them from a file this integration did not have. The text for the aGate address says that no SPAN panel is needed. #5.
+- One missed local read no longer makes all local sensors unavailable for 30 seconds: it is tried again, up to three times in all. If it still fails, the log says at which step.
+- A refused smart-circuit read (code 181) no longer discards the other cloud sensors' new values. The circuit and V2L sensors keep their last value, or are unknown.
+- Removed a rate-limit back-off that was described in the README but never ran.
 
 ## 2026.12.1
 - `Operating Mode` only offers the modes your gateway has a programme for (known when the mode is read locally).

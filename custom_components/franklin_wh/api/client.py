@@ -190,9 +190,9 @@ class Current:
     grid_use: float
     home_load: float
     battery_soc: float
-    switch_1_load: float
-    switch_2_load: float
-    v2l_use: float
+    switch_1_load: float | None
+    switch_2_load: float | None
+    v2l_use: float | None
     grid_status: GridStatus
 
 
@@ -207,10 +207,10 @@ class Totals:
     solar: float
     generator: float
     home_use: float
-    switch_1_use: float
-    switch_2_use: float
-    v2l_export: float
-    v2l_import: float
+    switch_1_use: float | None
+    switch_2_use: float | None
+    v2l_export: float | None
+    v2l_import: float | None
 
 
 @dataclass
@@ -463,6 +463,18 @@ def _raise_unless_accepted(reply: dict) -> None:
 TOU_RETRY_DELAY = 2  # seconds
 
 
+# The fields of command 353 that get_stats() reports.
+_USAGE_FIELDS = (
+    "SW1ExpPower",
+    "SW2ExpPower",
+    "CarSWPower",
+    "SW1ExpEnergy",
+    "SW2ExpEnergy",
+    "CarSWExpEnergy",
+    "CarSWImpEnergy",
+)
+
+
 class HttpClientFactory:
     """Factory to create AsyncClient."""
 
@@ -589,6 +601,8 @@ class Client(HttpClientFactory):
         self.url_base = url_base
         self.token = ""
         self.snno = 0
+        # Last complete smart-circuit reading; None in every field until then.
+        self._last_usage: dict = dict.fromkeys(_USAGE_FIELDS)
         self.session = self.get_client()
 
         # To log requests, use "Enable debug logging" on the integration page or
@@ -771,6 +785,21 @@ class Client(HttpClientFactory):
         data = (await self._mqtt_send(payload))["result"]["dataArea"]
         return json.loads(data)
 
+    async def _usage_or_last(self) -> dict:
+        """Return the smart-circuit loads, or the last ones after a code 181.
+
+        The server answers 181 to this command now and then, and possibly always
+        without a smart-circuit module (richo/franklinwh-python#38). That is no
+        reason to lose the rest of the statistics.
+        """
+        try:
+            return await self._switch_usage()
+        except PermissionDeniedException as err:
+            logging.getLogger(__name__).debug(
+                "Smart-circuit loads refused (%s); keeping the last values", err
+            )
+            return self._last_usage
+
     async def set_mode(self, mode):
         """Set the operating mode of the FranklinWH gateway.
 
@@ -854,8 +883,11 @@ class Client(HttpClientFactory):
         """Get current statistics for the FHP.
 
         This includes instantaneous measurements for current power, as well as totals for today (in local time)
+
+        The smart-circuit and V2L values are None if the server has refused them
+        since this client was created.
         """
-        tasks = [f() for f in [self.get_composite_info, self._switch_usage]]
+        tasks = [f() for f in [self.get_composite_info, self._usage_or_last]]
         info, sw_data = await asyncio.gather(*tasks)
         # The API sometimes answers with result: null. Guard before indexing;
         # upstream checks `data` one line too late and raises TypeError instead.
@@ -867,7 +899,7 @@ class Client(HttpClientFactory):
         if "offgridreason" in data:
             grid_status = GridStatus.from_offgridreason(data["offgridreason"])
 
-        return Stats(
+        stats = Stats(
             Current(
                 data["p_sun"],
                 data["p_gen"],
@@ -895,6 +927,8 @@ class Client(HttpClientFactory):
                 sw_data["CarSWImpEnergy"],
             ),
         )
+        self._last_usage = sw_data  # only now: it had every field
+        return stats
 
     def next_snno(self):
         """Get the next sequence number for API requests."""
