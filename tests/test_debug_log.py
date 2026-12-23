@@ -57,7 +57,7 @@ def test_a_reply_that_is_not_json_does_not_break_the_request(cloud_server, caplo
     assert "Response: 502 /page <14 bytes" in caplog.text
 
 
-def test_creating_the_client_does_not_log_the_gateway(cloud_server, caplog):
+def test_creating_the_client_does_not_log_the_gateway(cloud_server, ha_client_options, caplog):
     from homeassistant.core import HomeAssistant
 
     cloud_server()
@@ -67,6 +67,7 @@ def test_creating_the_client_does_not_log_the_gateway(cloud_server, caplog):
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         run(scenario())
+    assert ha_client_options, "the client must have been created here"
     assert GATEWAY not in caplog.text
 
 

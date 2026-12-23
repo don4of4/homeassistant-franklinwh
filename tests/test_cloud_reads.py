@@ -40,12 +40,15 @@ def coordinator(hass, read):
     )
 
 
-def test_both_client_factories_wait_longer_than_httpx_does():
-    assert api.HttpClientFactory.default_get_client().timeout == api.DEFAULT_TIMEOUT
+def test_the_default_client_waits_longer_than_httpx_does(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: seen.update(kwargs))
+    api.HttpClientFactory.default_get_client()
+    assert seen["timeout"] == api.DEFAULT_TIMEOUT
     assert api.DEFAULT_TIMEOUT.read == 20 and api.DEFAULT_TIMEOUT.connect == 10
 
 
-def test_home_assistants_client_gets_the_same_timeout(cloud_server):
+def test_home_assistants_client_gets_the_same_timeout(cloud_server, ha_client_options):
     from custom_components.franklin_wh import get_shared_client
 
     cloud_server()  # restores the client factory afterwards
@@ -53,10 +56,10 @@ def test_home_assistants_client_gets_the_same_timeout(cloud_server):
     async def scenario():
         hass = HomeAssistant("/tmp")
         client = await get_shared_client(hass, "user@example.com", "pw", "GW123")
-        assert client.session.timeout == api.DEFAULT_TIMEOUT
-        assert client.fetcher.get_client().timeout == api.DEFAULT_TIMEOUT
+        client.fetcher.get_client()  # what a login uses
 
     run(scenario())
+    assert [o["timeout"] for o in ha_client_options] == [api.DEFAULT_TIMEOUT] * 2
 
 
 def test_controls_survive_two_timeouts_in_one_poll(cloud_server):

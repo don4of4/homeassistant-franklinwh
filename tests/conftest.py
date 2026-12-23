@@ -87,6 +87,27 @@ def both_entry():
 
 
 @pytest.fixture
+def ha_client_options(monkeypatch):
+    """Options passed to Home Assistant's httpx client factory, one dict per client.
+
+    The clients themselves are plain ones: HTTP/2 needs the h2 package, which
+    the Home Assistant image has but a pip install of homeassistant does not.
+    """
+    import httpx
+
+    from homeassistant.helpers import httpx_client
+
+    seen = []
+
+    def create(hass, **kwargs):
+        seen.append(kwargs)
+        return httpx.AsyncClient(timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(httpx_client, "create_async_httpx_client", create)
+    return seen
+
+
+@pytest.fixture
 def cloud_server():
     """Factory for a FakeCloud that every client built during the test talks to."""
     import httpx
