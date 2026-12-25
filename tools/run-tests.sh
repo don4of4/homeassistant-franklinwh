@@ -1,26 +1,31 @@
 #!/bin/sh
-# Run the test suite.
+# Run the test suite in a throwaway container of the Home Assistant image.
 #
-# The tests need homeassistant, voluptuous, franklinwh and pytest. A running
-# Home Assistant container already has all four, so by default we copy the
-# integration plus the tests into it and run there — no installs, works offline.
-# Override with FWH_CONTAINER=<name>. Set DOCKER=podman if you use podman.
+# The image has everything the tests need except pytest, so a small image with
+# pytest on top is built first (cached after the first run). The repository is
+# mounted read-only and the container has no network. A running Home Assistant
+# is only asked which image it uses; nothing is copied into it or run in it.
 #
+#   FWH_IMAGE      image to test against. Default: the one FWH_CONTAINER runs,
+#                  or the current stable release if there is no such container.
+#   FWH_CONTAINER  name of your Home Assistant container.
+#   DOCKER         "sudo docker" or podman, if you need that.
+#
+# Arguments are passed to pytest.
 set -eu
 
 DOCKER="${DOCKER:-docker}"
 CONTAINER="${FWH_CONTAINER:-ix-home-assistant-home-assistant-1}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DEST=/tmp/fwh-src
+TEST_IMAGE=franklinwh-tests
 
-if ! $DOCKER inspect "$CONTAINER" >/dev/null 2>&1; then
-    echo "Container '$CONTAINER' not found. Set FWH_CONTAINER to a running" >&2
-    echo "Home Assistant container, or run the tests in CI (see" >&2
-    echo ".github/workflows/tests.yaml) which pip-installs the dependencies." >&2
-    exit 1
-fi
+IMAGE="${FWH_IMAGE:-$($DOCKER inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)}"
+IMAGE="${IMAGE:-ghcr.io/home-assistant/home-assistant:stable}"
+echo "Testing against $IMAGE"
 
-$DOCKER exec "$CONTAINER" sh -c "rm -rf $DEST && mkdir -p $DEST"
-$DOCKER cp "$REPO/custom_components" "$CONTAINER:$DEST/custom_components" >/dev/null
-$DOCKER cp "$REPO/tests" "$CONTAINER:$DEST/tests" >/dev/null
-$DOCKER exec -w "$DEST" "$CONTAINER" python -m pytest tests -q "$@"
+printf 'FROM %s\nRUN python -m pip install --no-cache-dir pytest\n' "$IMAGE" |
+    $DOCKER build -q -t "$TEST_IMAGE" - >/dev/null
+
+exec $DOCKER run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$REPO:/src:ro" -w /src --entrypoint python "$TEST_IMAGE" \
+    -m pytest tests -q -p no:cacheprovider "$@"

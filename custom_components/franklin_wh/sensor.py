@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_ID,
@@ -26,7 +27,6 @@ from homeassistant.const import (
     PERCENTAGE,
     UnitOfEnergy,
     UnitOfPower,
-    __short_version__,
 )
 from homeassistant.core import HomeAssistant
 
@@ -97,7 +97,7 @@ def supports_http2() -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: "ConfigEntry",
+    entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up sensors from a config entry (UI flow).

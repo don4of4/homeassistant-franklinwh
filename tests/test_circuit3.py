@@ -6,7 +6,6 @@ under the circuit's own name so it sits next to switches 1 and 2.
 """
 
 from custom_components.franklin_wh import sensor as sensor_mod
-from custom_components.franklin_wh import api
 from custom_components.franklin_wh.api import client as client_mod
 from conftest import run
 
