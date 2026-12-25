@@ -62,8 +62,12 @@ class Gateway:
     async def get_export_settings(self):
         return await self._read(SimpleNamespace(mode=self.export[0], limit_kw=self.export[1]))
 
-    async def get_smart_switch_state(self):
-        return await self._read(api.SwitchState(list(self.circuits)))
+    async def _switch_status(self):
+        return await self._read({f"Sw{n}Mode": int(on) for n, on in enumerate(self.circuits, 1)})
+
+    async def get_smart_switch_state(self, status=None):
+        status = status or await self._switch_status()
+        return api.SwitchState([status[f"Sw{n}Mode"] == 1 for n in (1, 2, 3)])
 
     async def get_tou_settings(self):
         return {"profiles": {w: {"soc": 35} for w in (1, 2, 3)}}
@@ -236,15 +240,42 @@ def test_a_write_during_a_poll_then_a_failed_read_is_unavailable(monkeypatch, ki
             poll = asyncio.create_task(coordinator._handle_refresh_interval())
             await started.wait()
         await settle()
+        # Down before the write ends, so a circuit cannot be read back either.
+        gateway.cloud_down = True
         gateway.finish_write.set()
         await settle()
         coordinator._read = read
-        gateway.cloud_down = True
         release.set()
-        await asyncio.gather(poll, write)
+        await poll
+        if kind == "circuit":
+            with pytest.raises(HomeAssistantError, match="may have worked"):
+                await write
+        else:
+            await write
         await hass.async_block_till_done()
         assert not entity.available, f"shows {shown(entity)}, the state from before the write"
         await coordinator.async_shutdown()
+
+    run(scenario())
+
+
+def test_a_circuit_change_during_a_poll_is_not_overwritten(monkeypatch):
+    """The state read back after the change wins over the older poll."""
+
+    async def scenario():
+        hass, gateway, entity = await build(monkeypatch, "circuit")
+        entity.coordinator.async_add_listener(lambda: None)
+        poll = await poll_waiting(gateway, entity)
+        waiting, gateway.answer = gateway.answer, asyncio.Event()
+        gateway.answer.set()
+        await entity.async_turn_on()
+        assert entity.is_on is True
+        waiting.set()
+        await poll
+        await hass.async_block_till_done()
+        assert (entity.is_on, entity.available) == (True, True)
+        assert entity.coordinator._unsub_refresh, "the next poll is scheduled"
+        await entity.coordinator.async_shutdown()
 
     run(scenario())
 

@@ -42,6 +42,7 @@ def test_set_mode_carries_storm_hedge_and_profile_through(monkeypatch):
 
     async def post_form(url, payload):
         sent.update(payload)
+        return {"code": 200}
 
     monkeypatch.setattr(c, "get_tou_settings", tou)
     monkeypatch.setattr(c, "_post_form", post_form)

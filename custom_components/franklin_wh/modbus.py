@@ -60,9 +60,13 @@ DEFAULT_PORT = 502
 DEFAULT_UPDATE_INTERVAL = 30  # seconds
 MODBUS_TIMEOUT = 5.0
 
-# Sanity bounds — values near 0xFFFF are Modbus errors, not real data.
-MAX_PLAUSIBLE_SOLAR_W = 25000
+# Sanity bounds: what a 200 A service can carry (48 kW), rounded up.
+MAX_PLAUSIBLE_SOLAR_W = 50000
 MAX_PLAUSIBLE_LOAD_W = 50000
+# From here up the solar register is read as zero production. 0xFFFF and values
+# just below it are common there (43% of the readings mtnears/FranklinWH-Automation
+# collected were 0xFFFF): "not available", or a few watts below zero.
+SOLAR_ZERO_FROM = 0xFF00
 
 # Operating mode map from extended register 15507.
 _MODE_MAP = {
@@ -196,10 +200,10 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
     ext = await _modbus_read(host, port, 15500, 15)
     if ext and len(ext) >= 20:
         solar_w = _u16(ext, 2)
-        if solar_w != 0xFFFF and solar_w < MAX_PLAUSIBLE_SOLAR_W:
-            data["solar_power"] = solar_w / 1000.0
-        else:
+        if solar_w >= SOLAR_ZERO_FROM:
             data["solar_power"] = 0.0
+        elif solar_w < MAX_PLAUSIBLE_SOLAR_W:
+            data["solar_power"] = solar_w / 1000.0
 
         home_w = _u16(ext, 6)
         if home_w != 0xFFFF and home_w < MAX_PLAUSIBLE_LOAD_W:
@@ -272,13 +276,14 @@ def _resolve_power_wraparound(data: dict[str, Any], host: str) -> None:
             _LAST_RESOLVED[host] = (g_w, b_w)
 
     home_kw = data.get("home_load")
+    solar_kw = data.get("solar_power")
 
     # Without the balance there is nothing to disambiguate against.
-    if raw_g is None or raw_b is None or home_kw is None:
+    if raw_g is None or raw_b is None or home_kw is None or solar_kw is None:
         commit(raw_g, raw_b)
         return
 
-    solar_w = (data.get("solar_power") or 0.0) * 1000.0
+    solar_w = solar_kw * 1000.0
     home_w = home_kw * 1000.0
 
     def candidates(raw: int) -> tuple[int, ...]:

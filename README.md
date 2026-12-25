@@ -34,6 +34,10 @@ Cloud: the energy totals (grid import/export, home use, solar, battery charge/di
 
 Circuit 3 is the one FranklinWH wires for V2L, and the gateway reports it as the car switch, so `Switch 3 Load` / `Switch 3 Lifetime Use` carry the same values as `V2L Use` / `V2L Export`. `V2L Import` is only meaningful with a V2L-capable vehicle.
 
+**Smart circuits:** turning a circuit on or off takes up to about 30 seconds, because the switch waits until the gateway reports the new state. The gateway also acknowledges commands it then ignores; that is reported as an error. A time schedule active on the circuit is one possible reason. The integration never changes schedules.
+
+**Export limit:** the highest value of the control (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
+
 **Two gateways on one account:** add each gateway as its own entry and give the second one a different entity name prefix in the cloud step. The login is shared across entries; a fresh login invalidates the previous token, so independent logins per gateway would loop on 401s.
 
 Grid and battery power are signed 16-bit registers on the aGate, so anything above 32.767 kW wraps; the integration resolves that against the energy balance.
@@ -72,4 +76,4 @@ The client under `api/` is synced by diffing against the upstream commit noted i
 
 ## Credits and license
 
-Original integration and client library by [@richo](https://github.com/richo); Modbus register map validated against [mtnears/FranklinWH-Automation](https://github.com/mtnears/FranklinWH-Automation), whose v4.7 also showed local mode switching with read-back confirmation; local protocol reverse-engineered by [@david2069](https://github.com/david2069/franklinwh-local), seed formula by [@voidstarr](https://github.com/voidstarr/franklinwh_local); TOU profile work by [@cd34](https://github.com/cd34) and [@npdsomerhayes](https://github.com/npdsomerhayes). Dual-licensed MIT / Apache-2.0; the vendored client is MIT.
+Original integration and client library by [@richo](https://github.com/richo); Modbus register map validated against [mtnears/FranklinWH-Automation](https://github.com/mtnears/FranklinWH-Automation), whose v4.7 also showed local mode switching with read-back confirmation; local protocol reverse-engineered by [@david2069](https://github.com/david2069/franklinwh-local), smart-circuit command notes from his [franklinwh-cloud](https://github.com/david2069/franklinwh-cloud); seed formula by [@voidstarr](https://github.com/voidstarr/franklinwh_local); TOU profile work by [@cd34](https://github.com/cd34) and [@npdsomerhayes](https://github.com/npdsomerhayes). Dual-licensed MIT / Apache-2.0; the vendored client is MIT.

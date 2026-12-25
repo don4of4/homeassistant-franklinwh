@@ -7,7 +7,7 @@ import httpx
 from conftest import run
 from fake_cloud import reply
 
-from custom_components.franklin_wh import get_shared_client
+from custom_components.franklin_wh import api, get_shared_client
 from custom_components.franklin_wh.api import debug_log
 
 GATEWAY = "10060000X00X00000000"
@@ -32,6 +32,26 @@ def test_a_debug_log_has_no_token_or_gateway(cloud_server, caplog):
         assert private.lower() not in caplog.text.lower()
 
 
+def test_a_circuit_change_can_be_followed_in_the_log(cloud_server, caplog):
+    """What a report about a circuit that does not switch needs (issue #6)."""
+    circuits = {"SwMerge": 0, "Sw1Name": "Car charger", "Sw1Mode": 0, "Sw1ProLoad": 0,
+                "Sw1MsgType": 2, "Sw1TimeEn": [1, 1, 0, 0], "Sw1AtuoEn": 1}
+
+    def override(request):
+        if not request.url.path.endswith("sendMqtt") or "loginToken" not in request.headers:
+            return None
+        writing = json.loads(request.content)["dataArea"]["opt"] == 1
+        return reply({"dataArea": json.dumps({"result": 0} if writing else circuits)})
+
+    client = cloud_server(override=override).client(GATEWAY)
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        run(client.set_smart_switch_state(api.SwitchState([True, None, None])))
+    for field in ("'SwMerge': 0", "'Sw1Mode': 1", "'Sw1ProLoad': 0", "'Sw1MsgType': 1",
+                  "'Sw1TimeEn': [1, 1, 0, 0]", "'Sw1AtuoEn': 1", "{'result': 0}"):
+        assert field in caplog.text
+    assert "Car charger" not in caplog.text and GATEWAY not in caplog.text
+
+
 def test_logging_can_be_switched_on_later(cloud_server, caplog):
     """Home Assistant's "Enable debug logging" button works on a running client."""
     server = cloud_server()
@@ -46,7 +66,6 @@ def test_logging_can_be_switched_on_later(cloud_server, caplog):
 
 def test_a_reply_that_is_not_json_does_not_break_the_request(cloud_server, caplog):
     cloud_server(override=lambda r: httpx.Response(502, text="<html>x</html>"))
-    from custom_components.franklin_wh import api
 
     async def scenario():
         client = api.Client(api.TokenFetcher("u", "p"), GATEWAY)
@@ -99,8 +118,6 @@ def test_scrub_hides_text_it_does_not_know_and_keeps_numbers():
 
 def test_a_form_write_is_readable_without_the_gateway(cloud_server, caplog):
     cloud_server(override=lambda r: reply({}))
-    from custom_components.franklin_wh import api
-
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
         run(api.Client(api.TokenFetcher("u", "p"), GATEWAY)._post_form(
             "https://example.invalid/updateTouMode", {"gatewayId": GATEWAY, "currendId": "7", "soc": "35"}

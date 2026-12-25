@@ -52,13 +52,14 @@ PLATFORM_SCHEMA = NUMBER_PLATFORM_SCHEMA.extend(
 )
 
 
-async def _read_export_settings(client) -> tuple[str, float | None]:
+async def _read_export_settings(client) -> tuple[str | None, float | None]:
     """Read the current grid export mode and limit from the API.
 
-    Returns (export_mode, limit_kw) where limit_kw is None for unlimited.
+    Returns (export_mode, limit_kw) where export_mode is None if the gateway
+    reports one we do not know, and limit_kw is None for unlimited.
     """
     settings = await client.get_export_settings()
-    mode = settings.mode.name.lower()
+    mode = settings.mode.name.lower() if settings.mode else None
     return mode, settings.limit_kw
 
 
@@ -71,6 +72,12 @@ async def _write_export_limit(client, coordinator, limit_kw: float | None) -> No
             "Cannot set the export limit: the current export mode could not be "
             f"read ({describe_exception(err)}), and it has to be sent along."
         ) from err
+    if settings.mode is None:
+        raise HomeAssistantError(
+            "Cannot set the export limit: the gateway reports an export mode this "
+            "integration does not know, and it has to be sent along. Choose an "
+            "export mode first."
+        )
     async with coordinator.write("set the export limit"):
         await client.set_export_settings(settings.mode, limit_kw)
 
@@ -182,9 +189,10 @@ class ExportLimitNumber(
 ):
     """Number entity for the FranklinWH grid export power limit.
 
-    Sets the maximum power (kW) that can be exported to the grid. A value
-    of 0 (or the entity being set to the max) with no active limit is
-    represented as None internally (unlimited). The export mode
+    Sets the maximum power (kW) that can be exported to the grid. The top of
+    the range means "no limit", in both directions, so it cannot be set as a
+    real cap. Do not raise the default maximum: automations that send 10 to
+    remove the limit would then set a 10 kW cap. The export mode
     (solar_only / solar_and_apower / no_export) is preserved when only
     the limit is changed.
     """
