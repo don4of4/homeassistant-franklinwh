@@ -1,9 +1,8 @@
-"""FranklinWH integration — shared client, coordinators, and helpers."""
+"""FranklinWH integration — shared client and helpers."""
 
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
 from . import api as franklinwh
@@ -12,7 +11,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,48 +18,6 @@ DOMAIN = "franklin_wh"
 
 PLATFORMS_MODBUS = [Platform.SENSOR]
 PLATFORMS_CLOUD = [Platform.SENSOR, Platform.SELECT, Platform.NUMBER, Platform.SWITCH]
-
-# Rate limit circuit breaker
-_RATE_LIMIT_KEY = "rate_limit_until"
-_RATE_LIMIT_BACKOFF_KEY = "rate_limit_backoff"
-_INITIAL_BACKOFF_SECONDS = 120
-_MAX_BACKOFF_SECONDS = 1800
-
-
-def check_rate_limit(hass: HomeAssistant) -> None:
-    """Raise UpdateFailed if we're in a rate-limit backoff period."""
-    data = hass.data.get(DOMAIN, {})
-    until = data.get(_RATE_LIMIT_KEY, 0)
-    if time.time() < until:
-        remaining = int(until - time.time())
-        raise UpdateFailed(
-            f"FranklinWH API rate limited — backing off for {remaining}s"
-        )
-
-
-def handle_rate_limit(hass: HomeAssistant) -> None:
-    """Activate the rate-limit circuit breaker with exponential backoff."""
-    hass.data.setdefault(DOMAIN, {})
-    current_backoff = hass.data[DOMAIN].get(
-        _RATE_LIMIT_BACKOFF_KEY, _INITIAL_BACKOFF_SECONDS
-    )
-    hass.data[DOMAIN][_RATE_LIMIT_KEY] = time.time() + current_backoff
-    hass.data[DOMAIN][_RATE_LIMIT_BACKOFF_KEY] = min(
-        current_backoff * 2, _MAX_BACKOFF_SECONDS
-    )
-    _LOGGER.warning(
-        "FranklinWH API rate limited — pausing calls for %ss", current_backoff
-    )
-
-
-def clear_rate_limit(hass: HomeAssistant) -> None:
-    """Reset the backoff after a successful API call."""
-    data = hass.data.get(DOMAIN, {})
-    if _RATE_LIMIT_KEY in data:
-        _LOGGER.info("FranklinWH API recovered from rate limit")
-        data.pop(_RATE_LIMIT_KEY, None)
-        data[_RATE_LIMIT_BACKOFF_KEY] = _INITIAL_BACKOFF_SECONDS
-
 
 
 def describe_exception(err: BaseException) -> str:
@@ -213,23 +169,3 @@ def _drop_shared_client(hass: HomeAssistant, gateway: str) -> None:
     client = hass.data.get(DOMAIN, {}).pop(f"client_{gateway}", None)
     if client is not None:
         client.fetcher.forget_refusal()
-
-
-def get_shared_coordinator(
-    hass: HomeAssistant,
-    gateway: str,
-    name: str,
-) -> DataUpdateCoordinator[dict[str, Any]] | None:
-    """Retrieve a shared coordinator stored by another platform."""
-    return hass.data.get(DOMAIN, {}).get(f"coordinator_{gateway}_{name}")
-
-
-def set_shared_coordinator(
-    hass: HomeAssistant,
-    gateway: str,
-    name: str,
-    coordinator: DataUpdateCoordinator[dict[str, Any]],
-) -> None:
-    """Store a coordinator for sharing across platforms."""
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][f"coordinator_{gateway}_{name}"] = coordinator

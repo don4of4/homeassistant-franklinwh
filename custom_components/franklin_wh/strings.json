@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "FranklinWH Connection",
-        "description": "Local Modbus reads data directly from your aGate (fast, no cloud dependency). Cloud API is needed only for mode switching.",
+        "description": "Local reads live data straight from your aGate over your network. The cloud adds the energy totals and the controls. With both, the operating mode is changed locally and the cloud is the fallback.",
         "data": {
           "connection_type": "Connection type"
         }
       },
       "modbus": {
         "title": "Modbus TCP Connection",
-        "description": "Enter the IP address of your FranklinWH aGate. Modbus TCP must be enabled (Franklin app → SPAN panel toggle).",
+        "description": "Enter the aGate's own IP address (not a SPAN panel's). Local access must be switched on in the FranklinWH app under SPAN panel; you do not need a SPAN panel.",
         "data": {
           "host": "aGate IP address",
           "port": "Modbus port"
@@ -35,7 +35,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to aGate — verify IP address and that Modbus is enabled",
+      "cannot_connect": "Could not read an aGate at this address. Check the IP address, and that local access is switched on in the FranklinWH app under SPAN panel.",
       "invalid_auth": "FranklinWH refused this email and password: {detail}",
       "cloud_unavailable": "The FranklinWH cloud did not answer properly, so your login could not be checked. This says nothing about your password. Try again in a few minutes. ({detail})",
       "gateway_unreadable": "FranklinWH answered, but this gateway could not be read. Check the gateway ID. ({detail})"

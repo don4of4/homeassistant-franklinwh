@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import os
+import socket
 import struct
 from typing import Any
 
@@ -59,6 +61,13 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_PORT = 502
 DEFAULT_UPDATE_INTERVAL = 30  # seconds
 MODBUS_TIMEOUT = 5.0
+# One missed read used to blank every local sensor until the next poll.
+MODBUS_ATTEMPTS = 3
+MODBUS_RETRY_DELAY = 0.5  # seconds
+# No new retry this long after a poll began. A gateway that is really gone is
+# then reported in about 10 seconds, which leaves a Local + Cloud start-up time
+# for the cloud (45 s) before Home Assistant stops waiting at 60.
+MODBUS_RETRY_WINDOW = 10  # seconds
 
 # Sanity bounds: what a 200 A service can carry (48 kW), rounded up.
 MAX_PLAUSIBLE_SOLAR_W = 50000
@@ -92,10 +101,26 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
 # ── Modbus TCP reader ────────────────────────────────────────────────
 
 
+class ModbusReadError(Exception):
+    """A register block could not be read. The text says at which step."""
+
+    def __init__(self, reason: str, *, retry: bool = True) -> None:
+        """`retry` is False when asking again cannot help."""
+        super().__init__(reason)
+        self.retry = retry
+
+
+def _os_reason(err: OSError) -> str:
+    if isinstance(err, socket.gaierror):  # has its own error numbers
+        return err.strerror
+    # Not str(err): asyncio puts the gateway's address in it.
+    return os.strerror(err.errno) if err.errno else type(err).__name__
+
+
 async def _modbus_read(
     host: str, port: int, addr: int, count: int, unit: int = 1
-) -> bytes | None:
-    """Read holding registers via raw Modbus TCP socket.
+) -> bytes:
+    """Read holding registers once, via raw Modbus TCP socket.
 
     Uses asyncio streams instead of pymodbus to avoid adding a heavy
     dependency to the HA integration. Each read opens a fresh TCP
@@ -105,9 +130,10 @@ async def _modbus_read(
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host, port), timeout=MODBUS_TIMEOUT
         )
-    except (OSError, asyncio.TimeoutError) as err:
-        _LOGGER.debug("Modbus connect failed: %s", err)
-        return None
+    except TimeoutError as err:  # an OSError too, so it has to come first
+        raise ModbusReadError(f"no connection within {MODBUS_TIMEOUT:g} s") from err
+    except OSError as err:
+        raise ModbusReadError(f"could not connect: {_os_reason(err)}") from err
 
     try:
         # Modbus TCP: MBAP header + Read Holding Registers (func 0x03)
@@ -115,28 +141,55 @@ async def _modbus_read(
             ">HHHBBHH", 1, 0, 6, unit, 3, addr, count
         )
         writer.write(request)
-        await writer.drain()
-
-        response = await asyncio.wait_for(reader.read(2048), timeout=MODBUS_TIMEOUT)
-
-        if len(response) < 9:
-            return None
-        func = response[7]
-        if func == 3:
-            byte_count = response[8]
-            return response[9 : 9 + byte_count]
-        if func == 0x83:
-            _LOGGER.debug("Modbus exception at addr %d: code %d", addr, response[8])
-        return None
-    except (OSError, asyncio.TimeoutError) as err:
-        _LOGGER.debug("Modbus read error at addr %d: %s", addr, err)
-        return None
+        async with asyncio.timeout(MODBUS_TIMEOUT):
+            await writer.drain()
+            # Up to the byte count, which in a refusal is the error code. Exact
+            # reads, because an answer may arrive in more than one piece.
+            header = await reader.readexactly(9)
+            func, last = header[7], header[8]
+            if func == 3:
+                return await reader.readexactly(last)
+    except TimeoutError as err:
+        raise ModbusReadError(
+            f"connected, but no complete answer within {MODBUS_TIMEOUT:g} s"
+        ) from err
+    except asyncio.IncompleteReadError as err:
+        raise ModbusReadError("connection closed before the answer was complete") from err
+    except OSError as err:
+        raise ModbusReadError(f"connection lost: {_os_reason(err)}") from err
     finally:
         writer.close()
         try:
             await writer.wait_closed()
         except OSError:
             pass
+
+    if func == 0x83:
+        # 1 to 3: the gateway does not have this function, address or length.
+        raise ModbusReadError(f"refused with code {last}", retry=last not in (1, 2, 3))
+    raise ModbusReadError(f"unexpected answer (function {func})")
+
+
+async def _read_block(
+    host: str, port: int, addr: int, count: int, retry_until: float
+) -> bytes:
+    """_modbus_read(), repeated after a failure until `retry_until` (loop time)."""
+    attempt = 1
+    while True:
+        try:
+            return await _modbus_read(host, port, addr, count)
+        except ModbusReadError as err:
+            _LOGGER.debug(
+                "Modbus read at addr %d failed (attempt %d): %s", addr, attempt, err
+            )
+            if (
+                not err.retry
+                or attempt >= MODBUS_ATTEMPTS
+                or asyncio.get_running_loop().time() >= retry_until
+            ):
+                raise
+        attempt += 1
+        await asyncio.sleep(MODBUS_RETRY_DELAY)
 
 
 def _u16(data: bytes, offset: int) -> int:
@@ -150,24 +203,34 @@ def _s16(data: bytes, offset: int) -> int:
 async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
     """Read all register blocks and parse into a data dict."""
     data: dict[str, Any] = {}
+    retry_until = asyncio.get_running_loop().time() + MODBUS_RETRY_WINDOW
+
+    async def optional(addr: int, count: int) -> bytes | None:
+        """Read a block the other sensors can do without."""
+        try:
+            return await _read_block(host, port, addr, count, retry_until)
+        except ModbusReadError:
+            return None
 
     # Model 713: SOC & battery DC voltage (addr 1035, len 7)
-    m713 = await _modbus_read(host, port, 1035, 7)
-    if m713 and len(m713) >= 8:
-        data["soc"] = _u16(m713, 2) / 10.0
-        data["battery_dc_voltage"] = _u16(m713, 3) / 10.0
-    else:
-        raise UpdateFailed("Modbus: failed to read SOC (model 713)")
+    try:
+        m713 = await _read_block(host, port, 1035, 7, retry_until)
+        if len(m713) < 8:
+            raise ModbusReadError(f"answer too short ({len(m713)} bytes)")
+    except ModbusReadError as err:
+        raise UpdateFailed(f"Modbus: failed to read SOC (model 713): {err}") from err
+    data["soc"] = _u16(m713, 2) / 10.0
+    data["battery_dc_voltage"] = _u16(m713, 3) / 10.0
 
     # Model 714: Battery DC power (addr 1048, len 1)
-    m714 = await _modbus_read(host, port, 1048, 1)
+    m714 = await optional(1048, 1)
     if m714 and len(m714) >= 2:
         # Raw int16 watts, resolved jointly with grid power below - this
         # register has the same overflow ceiling.
         data["_battery_raw_w"] = _s16(m714, 0)
 
     # Model 701: AC measurements (addr 72, len 50)
-    m701 = await _modbus_read(host, port, 72, 50)
+    m701 = await optional(72, 50)
     if m701 and len(m701) >= 70:
         data["grid_connected"] = _u16(m701, 3) == 1
         data["der_connect_status"] = _u16(m701, 7)
@@ -197,7 +260,7 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
             data["cabinet_temp"] = cabinet / 10.0
 
     # Extended registers (addr 15500, len 15)
-    ext = await _modbus_read(host, port, 15500, 15)
+    ext = await optional(15500, 15)
     if ext and len(ext) >= 20:
         solar_w = _u16(ext, 2)
         if solar_w >= SOLAR_ZERO_FROM:

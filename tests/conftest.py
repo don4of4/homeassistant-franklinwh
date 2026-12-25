@@ -33,11 +33,13 @@ def run(coro):
 @pytest.fixture(autouse=True)
 def no_retry_delay(monkeypatch):
     """Retries are tested for what they do, not for how long they wait."""
-    from custom_components.franklin_wh import cloud, switch
+    from custom_components.franklin_wh import cloud, modbus, switch
     from custom_components.franklin_wh.api import client
 
     monkeypatch.setattr(cloud, "READ_RETRY_DELAY", 0)
     monkeypatch.setattr(client, "TOU_RETRY_DELAY", 0)
+    # raising=False: lets these tests run against versions without a retry too.
+    monkeypatch.setattr(modbus, "MODBUS_RETRY_DELAY", 0, raising=False)
     monkeypatch.setattr(switch, "CONFIRM_DELAYS", (0,) * len(switch.CONFIRM_DELAYS))
 
 

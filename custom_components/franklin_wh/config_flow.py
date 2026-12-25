@@ -156,18 +156,13 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required("connection_type", default="both"): vol.In(
                         {
-                            "both": "Local + Cloud (monitoring via Modbus, commands via Cloud API)",
-                            "modbus": "Local only (Modbus TCP — monitoring only, no mode switching)",
-                            "cloud": "Cloud only (all features via cloud API)",
+                            "both": "Local + Cloud (live data and operating mode locally, the rest via the cloud)",
+                            "modbus": "Local only (live data, no controls or energy totals)",
+                            "cloud": "Cloud only (everything via the cloud, no local access needed)",
                         }
                     ),
                 }
             ),
-            description_placeholders={
-                "info": "Local Modbus reads data directly from your aGate "
-                "(fast, no cloud dependency). Cloud API is needed only "
-                "for mode switching."
-            },
         )
 
     async def async_step_modbus(
@@ -216,10 +211,6 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
-            description_placeholders={
-                "info": "Enter the IP address of your FranklinWH aGate. "
-                "Modbus TCP must be enabled (Franklin app → SPAN toggle)."
-            },
         )
 
     async def async_step_cloud(
