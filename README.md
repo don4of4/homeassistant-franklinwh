@@ -54,7 +54,9 @@ This port has no authentication on the aGate: anything on your LAN that can reac
 - **Modbus can't connect** — check the IP and the SPAN toggle.
 - **Cloud: mode shows unknown** — please open an issue with the `franklin_wh` log lines; your firmware may report profile IDs we haven't seen.
 - **Code 181 / rate limited** — backs off automatically, 2–30 minutes.
-- Logs: Settings → System → Logs, filter `franklin_wh`.
+- **Password changed** — Home Assistant asks for the new one under Settings → Devices & Services. A refused password is not sent again until you enter one or reload the integration, because the account locks after three wrong attempts. With YAML setups, correct the password and restart.
+- **Cloud slow or down** — reads are retried for up to 45 seconds. Controls keep their last value through three failed polls (15 minutes), then become unavailable.
+- Logs: Settings → System → Logs, filter `franklin_wh`. For more detail, use **Enable debug logging** on the integration page. Those logs leave out the login token, gateway ID, serial numbers and names.
 
 ## Development
 

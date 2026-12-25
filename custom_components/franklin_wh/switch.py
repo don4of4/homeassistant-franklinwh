@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -26,11 +27,10 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
-    UpdateFailed,
 )
 
 from . import api as franklinwh
-from . import describe_exception, entry_prefix
+from . import cloud, describe_exception, entry_gateway, entry_prefix
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ async def async_setup_platform(
         hass, config[CONF_USERNAME], config[CONF_PASSWORD], config[CONF_ID],
         config["update_interval"],
     )
+    await coordinator.async_refresh()
     async_add_entities(
         [SmartCircuitSwitch(coordinator, client, prefix, unique_id, config[CONF_NAME], indices)]
     )
@@ -92,11 +93,16 @@ async def async_setup_entry(
         hass,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
-        entry.data.get("gateway_id") or entry.data.get("serial", ""),
+        entry_gateway(entry),
         timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
+        config_entry=entry,
     )
     unique_id = entry.data.get("serial") or entry.data.get("gateway_id") or None
-    layout = await _async_read_circuit_layout(client)
+    # Side by side: one after the other could exceed the 60 seconds Home
+    # Assistant waits for a platform.
+    layout, _ = await asyncio.gather(
+        _async_read_circuit_layout(client), coordinator.async_refresh()
+    )
     async_add_entities(
         [
             SmartCircuitSwitch(coordinator, client, entry_prefix(entry), unique_id, name, indices)
@@ -108,7 +114,7 @@ async def async_setup_entry(
 async def _async_read_circuit_layout(client) -> list[tuple[str, list[int]]]:
     """Return (name, indices) per entity, using the gateway's circuit names."""
     try:
-        status = await client._switch_status()
+        status = await cloud.read_cloud(client._switch_status)
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Could not read circuit names (%s); using defaults", describe_exception(err))
         status = {}
@@ -120,29 +126,21 @@ async def _async_read_circuit_layout(client) -> list[tuple[str, list[int]]]:
     return [(name, [i]) for i, name in enumerate(names)]
 
 
-async def _async_build(hass, username, password, gateway, update_interval):
-    """Shared client + coordinator for both setup paths."""
+async def _async_build(hass, username, password, gateway, update_interval, config_entry=None):
+    """Shared client + coordinator for both setup paths. The caller refreshes."""
     from . import get_shared_client  # noqa: PLC0415
 
     client = await get_shared_client(hass, username, password, gateway)
 
-    async def _update_data() -> franklinwh.SwitchState:
-        try:
-            return await client.get_smart_switch_state()
-        except Exception as err:  # noqa: BLE001
-            raise UpdateFailed(
-                f"Error fetching FranklinWH switch state: {describe_exception(err)}"
-            ) from err
-
-    coordinator = DataUpdateCoordinator[franklinwh.SwitchState](
+    coordinator = cloud.CloudCoordinator[franklinwh.SwitchState](
         hass,
         _LOGGER,
+        config_entry=config_entry,
         name="franklinwh_switches",
-        update_method=_update_data,
+        label="FranklinWH switch state",
+        read=lambda: cloud.read_cloud(client.get_smart_switch_state),
         update_interval=update_interval,
-        always_update=False,
     )
-    await coordinator.async_refresh()
     return client, coordinator
 
 
@@ -193,5 +191,6 @@ class SmartCircuitSwitch(
         desired: list[bool | None] = [None] * CIRCUIT_COUNT
         for i in self._indices:
             desired[i] = value
-        await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
+        async with self.coordinator.write(f"turn {'on' if value else 'off'} the circuit"):
+            await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
         await self.coordinator.async_refresh()

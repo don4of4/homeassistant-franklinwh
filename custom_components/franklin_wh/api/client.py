@@ -18,7 +18,8 @@ import zlib
 
 import httpx
 
-from .constants import DEFAULT_URL_BASE
+from . import debug_log
+from .constants import DEFAULT_TIMEOUT, DEFAULT_URL_BASE
 
 
 class AccessoryType(Enum):
@@ -411,6 +412,11 @@ class InvalidCredentialsException(Exception):
     """raised when the credentials are invalid."""
 
 
+# The server looked at the username and password and said no. Repeating the same
+# login cannot help, and the account locks after three wrong attempts.
+CREDENTIAL_ERRORS = (InvalidCredentialsException, AccountLockedException)
+
+
 class DeviceTimeoutException(Exception):
     """raised when the device times out."""
 
@@ -433,7 +439,7 @@ class HttpClientFactory:
     @staticmethod
     def default_get_client() -> httpx.AsyncClient:
         """Create an HTTP/2 AsyncClient."""
-        return httpx.AsyncClient(http2=True)
+        return httpx.AsyncClient(http2=True, timeout=DEFAULT_TIMEOUT)
 
     factory: Callable[..., httpx.AsyncClient] = default_get_client
 
@@ -462,15 +468,50 @@ class TokenFetcher(HttpClientFactory):
         # so independent logins per gateway ping-pong each other into 401s
         # (richo/homeassistant-franklinwh#87).
         self.token: str | None = None
+        # The server's refusal of these credentials, if it refused them. Kept
+        # so nothing sends them again; see forget_refusal().
+        self.refused: Exception | None = None
+        self._lock = asyncio.Lock()
 
     async def get_token(self):
         """Fetch a new authentication token using the stored credentials.
 
         Store the intermediate account information in self.info.
         """
-        self.info = await self.fetch_token()
+        try:
+            self.info = await self.fetch_token()
+        except CREDENTIAL_ERRORS as err:
+            self.refused = err
+            raise
+        self.refused = None
         self.token = self.info["token"]
         return self.token
+
+    async def replace_token(self, rejected: str) -> str:
+        """Return a token newer than `rejected`, logging in at most once.
+
+        Requests run side by side, so several can be told at the same moment
+        that their token is dead. The first one through the lock logs in and
+        the others take its token; logging in again would kill it.
+        """
+        async with self._lock:
+            if self.token and self.token != rejected:
+                return self.token
+            self.raise_if_refused()
+            return await self.get_token()
+
+    def raise_if_refused(self) -> None:
+        """Raise the remembered refusal, if any, without asking the server."""
+        if self.refused is not None:
+            raise type(self.refused)(*self.refused.args)
+
+    def forget_refusal(self) -> None:
+        """Allow one more login with these credentials.
+
+        Every code 400 is read as a refusal, and one of those could be a
+        passing fault, so there has to be a way back without a restart.
+        """
+        self.refused = None
 
     @staticmethod
     async def login(username: str, password: str):
@@ -499,16 +540,11 @@ class TokenFetcher(HttpClientFactory):
         if js["code"] == 400:
             raise AccountLockedException(js["message"])
 
+        if not (js.get("result") or {}).get("token"):
+            raise InvalidDataException(
+                f"login returned no token ({js['code']}: {js.get('message')})"
+            )
         return js["result"]
-
-
-async def retry(func, filter, refresh_func):
-    """Tries calling func, and if filter fails it calls refresh func then tries again."""
-    res = await func()
-    if filter(res):
-        return res
-    await refresh_func()
-    return await func()
 
 
 class Client(HttpClientFactory):
@@ -525,72 +561,58 @@ class Client(HttpClientFactory):
         self.snno = 0
         self.session = self.get_client()
 
-        # to enable detailed logging add this to configuration.yaml:
+        # To log requests, use "Enable debug logging" on the integration page or
+        # add this to configuration.yaml:
         # logger:
         #   logs:
-        #     franklinwh: debug
+        #     custom_components.franklin_wh: debug
+        debug_log.attach(self.session, logging.getLogger(__name__))
 
-        self.logger = logging.getLogger("franklinwh")
-        self.logger.debug("Session class: %s", type(self.session))
-        if self.logger.isEnabledFor(logging.DEBUG):
+    async def _authorized(self, send):
+        """Return the reply to send(token), renewing the token once on a 401.
 
-            async def debug_request(request: httpx.Request):
-                body = request.content
-                if body and request.headers.get("Content-Type", "").startswith(
-                    "application/json"
-                ):
-                    body = json.dumps(json.loads(body), ensure_ascii=False)
-                self.logger.debug(
-                    "Request: %s %s %s %s",
-                    request.method,
-                    request.url,
-                    request.headers,
-                    body,
-                )
-                return request
+        send gets the token as an argument because self.token may have moved on
+        by the time a 401 arrives. Comparing against the token that was really
+        sent is what tells "mine is old" from "the current one is dead".
+        """
+        self.fetcher.raise_if_refused()
+        sent = self.token
+        reply = await send(sent)
+        if reply["code"] != 401:
+            return reply
+        await self.refresh_token(sent)
+        reply = await send(self.token)
+        if reply["code"] == 401:
+            raise TokenExpiredException(reply.get("message") or "token rejected twice")
+        return reply
 
-            async def debug_response(response: httpx.Response):
-                await response.aread()
-                self.logger.debug(
-                    "Response: %s %s %s %s",
-                    response.status_code,
-                    response.url,
-                    response.headers,
-                    response.json(),
-                )
-                return response
-
-            self.session.event_hooks["request"].append(debug_request)
-            self.session.event_hooks["response"].append(debug_response)
-
-    # TODO(richo) Setup timeouts and deal with them gracefully.
     async def _post(self, url, payload, params: dict | None = None):
         if params is not None:
             params = params.copy()
             params.update({"gatewayId": self.gateway, "lang": "en_US"})
 
-        async def __post():
+        async def __post(token):
             return (
                 await self.session.post(
                     url,
                     params=params,
                     headers={
-                        "loginToken": self.token,
+                        "loginToken": token,
                         "Content-Type": "application/json",
                     },
                     data=payload,
                 )
             ).json()
 
-        return await retry(__post, lambda j: j["code"] != 401, self.refresh_token)
+        return await self._authorized(__post)
 
     async def _post_form(self, url, payload):
-        async def __post():
+        async def __post(token):
             return (
                 await self.session.post(
                     url,
                     headers={
-                        "loginToken": self.token,
+                        "loginToken": token,
                         "Content-Type": "application/x-www-form-urlencoded",
                         "optsource": "3",
                     },
@@ -598,7 +620,7 @@ class Client(HttpClientFactory):
                 )
             ).json()
 
-        return await retry(__post, lambda j: j["code"] != 401, self.refresh_token)
+        return await self._authorized(__post)
 
     async def _get(self, url, params: dict | None = None):
         if params is None:
@@ -607,28 +629,24 @@ class Client(HttpClientFactory):
             params = params.copy()
         params.update({"gatewayId": self.gateway, "lang": "en_US"})
 
-        async def __get():
+        async def __get(token):
             return (
-                await self.session.get(
-                    url, params=params, headers={"loginToken": self.token}
-                )
+                await self.session.get(url, params=params, headers={"loginToken": token})
             ).json()
 
-        return await retry(__get, lambda j: j["code"] != 401, self.refresh_token)
+        return await self._authorized(__get)
 
-    async def refresh_token(self):
-        """Refresh the authentication token using the TokenFetcher.
+    async def refresh_token(self, rejected: str | None = None):
+        """Replace the token after the server rejected `rejected`.
 
         If another client on the same fetcher has already logged in since we
         last did, that token is still valid and ours is the one that was
         invalidated - adopt it rather than logging in again (which would in
         turn invalidate theirs).
         """
-        shared = self.fetcher.token
-        if shared and shared != self.token:
-            self.token = shared
-            return
-        self.token = await self.fetcher.get_token()
+        self.token = await self.fetcher.replace_token(
+            self.token if rejected is None else rejected
+        )
 
     async def get_accessories(self):
         """Get the list of accessories connected to the gateway."""

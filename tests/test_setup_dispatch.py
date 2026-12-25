@@ -21,10 +21,11 @@ def calls(monkeypatch):
         seen["modbus"].append(entry)
 
     async def fake_cloud(hass, add, username, password, gateway, prefix, unique_id,
-                         interval, *, tolerate_stale_data, skip_modbus_duplicates):
+                         interval, *, tolerate_stale_data, skip_modbus_duplicates, config_entry):
         seen["cloud"].append(
             {"gateway": gateway, "unique_id": unique_id, "username": username,
-             "prefix": prefix, "skip_modbus_duplicates": skip_modbus_duplicates}
+             "prefix": prefix, "skip_modbus_duplicates": skip_modbus_duplicates,
+             "config_entry": config_entry}
         )
 
     monkeypatch.setattr(modbus_mod, "async_setup_entry", fake_modbus)

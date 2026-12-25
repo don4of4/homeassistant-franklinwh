@@ -25,14 +25,24 @@
           "gateway_id": "Gateway ID",
           "prefix": "Entity name prefix"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to FranklinWH again",
+        "description": "FranklinWH refused the stored password for {username} (gateway ending in {gateway}). Enter the password you use in the FranklinWH app. The account can lock after three wrong attempts.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
       "cannot_connect": "Cannot connect to aGate — verify IP address and that Modbus is enabled",
-      "invalid_auth": "Invalid credentials or gateway ID"
+      "invalid_auth": "FranklinWH refused this email and password: {detail}",
+      "cloud_unavailable": "The FranklinWH cloud did not answer properly, so your login could not be checked. This says nothing about your password. Try again in a few minutes. ({detail})",
+      "gateway_unreadable": "FranklinWH answered, but this gateway could not be read. Check the gateway ID. ({detail})"
     },
     "abort": {
-      "already_configured": "This device is already configured"
+      "already_configured": "This device is already configured",
+      "reauth_successful": "The new password works. FranklinWH is reloading."
     }
   }
 }

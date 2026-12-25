@@ -22,10 +22,36 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # makes `custom_components.franklin_wh` importable
 
+from custom_components.franklin_wh.cloud import CloudCoordinator  # noqa: E402
+
 
 def run(coro):
     """Run a coroutine to completion (stands in for pytest-asyncio)."""
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def no_retry_delay(monkeypatch):
+    """Retries are tested for what they do, not for how long they wait."""
+    from custom_components.franklin_wh import cloud
+
+    monkeypatch.setattr(cloud, "READ_RETRY_DELAY", 0)
+
+
+class FakeCoordinator(CloudCoordinator):
+    """The real write rules, but refreshes are only counted."""
+
+    def __init__(self, data=None):
+        self.data = data
+        self.last_update_success = True
+        self.refreshed = 0
+        self._missed = self._writes = 0
+
+    async def async_refresh(self):
+        self.refreshed += 1
+
+    def refresh_soon(self):
+        self.refreshed += 1
 
 
 class FakeEntry:
@@ -76,3 +102,45 @@ def both_entry():
             "serial": "SN987654321",
         }
     )
+
+
+@pytest.fixture
+def ha_client_options(monkeypatch):
+    """Options passed to Home Assistant's httpx client factory, one dict per client.
+
+    The clients themselves are plain ones: HTTP/2 needs the h2 package, which
+    the Home Assistant image has but a pip install of homeassistant does not.
+    """
+    import httpx
+
+    from homeassistant.helpers import httpx_client
+
+    seen = []
+
+    def create(hass, **kwargs):
+        seen.append(kwargs)
+        return httpx.AsyncClient(timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(httpx_client, "create_async_httpx_client", create)
+    return seen
+
+
+@pytest.fixture
+def cloud_server():
+    """Factory for a FakeCloud that every client built during the test talks to."""
+    import httpx
+
+    from custom_components.franklin_wh import api
+    from fake_cloud import FakeCloud
+
+    before = api.HttpClientFactory.factory
+
+    def start(**kwargs):
+        server = FakeCloud(**kwargs)
+        api.HttpClientFactory.set_client_factory(
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(server))
+        )
+        return server
+
+    yield start
+    api.HttpClientFactory.factory = before

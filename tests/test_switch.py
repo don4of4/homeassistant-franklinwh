@@ -1,6 +1,6 @@
 """Smart-circuit switches: what we send to the device, and platform wiring."""
 
-from conftest import run
+from conftest import FakeCoordinator, run
 
 from custom_components.franklin_wh import api
 from custom_components.franklin_wh import switch as switch_mod
@@ -22,16 +22,6 @@ class FakeClient:
 
     async def set_smart_switch_state(self, state):
         self.writes.append(tuple(state))
-
-
-class FakeCoordinator:
-    def __init__(self, data):
-        self.data = data
-        self.last_update_success = True
-        self.refreshed = 0
-
-    async def async_refresh(self):
-        self.refreshed += 1
 
 
 def make(client, indices, data=(False, False, False)):

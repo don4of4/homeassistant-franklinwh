@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Mapping
+import json
 import logging
 import struct
 from typing import Any
 
+import httpx
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 
-from . import DOMAIN
+from . import DOMAIN, api as franklinwh, describe_exception, entry_gateway
+from .cloud import TIME_LIMIT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,17 +91,39 @@ async def _test_modbus(host: str, port: int) -> dict[str, str] | None:
         return None
 
 
-async def _test_cloud(username: str, password: str, gateway: str) -> bool:
-    """Test cloud API credentials."""
-    try:
-        from . import api as franklinwh  # noqa: PLC0415
+async def _cloud_error(attempt: Awaitable[Any]) -> tuple[str, str] | None:
+    """Await a cloud call; return (error key, detail), or None if it worked.
 
-        fetcher = franklinwh.TokenFetcher(username, password)
-        client = franklinwh.Client(fetcher, gateway)
-        await client.get_stats()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    Only a refusal by the server counts as a wrong password. Calling a timeout
+    one invites the user to retype it, and three wrong attempts lock the account.
+    """
+    try:
+        async with asyncio.timeout(TIME_LIMIT):
+            await attempt
+    except franklinwh.CREDENTIAL_ERRORS as err:
+        # The server's own words, such as how many attempts are left.
+        return "invalid_auth", str(err) or type(err).__name__
+    except (
+        TimeoutError,
+        httpx.HTTPError,
+        json.JSONDecodeError,  # the HTML page of a 502
+        franklinwh.DeviceTimeoutException,
+    ) as err:
+        return "cloud_unavailable", describe_exception(err)
+    except Exception as err:  # noqa: BLE001
+        return "gateway_unreadable", describe_exception(err)
+    return None
+
+
+async def _test_cloud(username: str, password: str, gateway: str) -> tuple[str, str] | None:
+    """Log in and read the gateway once. Returns like _cloud_error."""
+    fetcher = franklinwh.TokenFetcher(username, password)
+    return await _cloud_error(franklinwh.Client(fetcher, gateway).get_stats())
+
+
+async def _test_login(username: str, password: str) -> tuple[str, str] | None:
+    """Log in once, without reading anything. Returns like _cloud_error."""
+    return await _cloud_error(franklinwh.TokenFetcher.login(username, password))
 
 
 class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -201,6 +227,7 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Cloud API setup — credentials + gateway ID."""
         errors: dict[str, str] = {}
+        detail = ""
 
         if user_input is not None:
             username = user_input[CONF_USERNAME]
@@ -208,9 +235,9 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
             gateway = user_input["gateway_id"]
             prefix = (user_input.get("prefix") or "").strip() or "FranklinWH"
 
-            valid = await _test_cloud(username, password, gateway)
-            if not valid:
-                errors["base"] = "invalid_auth"
+            if failure := await _test_cloud(username, password, gateway):
+                errors["base"], detail = failure
+                _LOGGER.warning("FranklinWH cloud setup failed: %s", detail)
             else:
                 if self._connection_type != "both":
                     await self.async_set_unique_id(gateway)
@@ -257,4 +284,41 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+            description_placeholders={"detail": detail},
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start here when FranklinWH refused the stored password."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the current password, check it, and reload the entry."""
+        entry = self._get_reauth_entry()
+        username = entry.data[CONF_USERNAME]
+        errors: dict[str, str] = {}
+        detail = ""
+
+        if user_input is not None:
+            password = user_input[CONF_PASSWORD]
+            if failure := await _test_login(username, password):
+                errors["base"], detail = failure
+                _LOGGER.warning("FranklinWH login failed: %s", detail)
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_PASSWORD: password}
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            errors=errors,
+            description_placeholders={
+                "username": username,
+                "gateway": entry_gateway(entry)[-4:],
+                "detail": detail,
+            },
         )
