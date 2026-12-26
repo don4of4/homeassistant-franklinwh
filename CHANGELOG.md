@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Daily energy totals no longer step back when the FranklinWH cloud briefly reports a lower value or 0. Home Assistant logged a "not strictly increasing" warning for small drops. For drops of more than 10% it counted the day's total again, mostly for grid export and battery charge. Statistics already recorded are not corrected.
+
 ## 2026.12.2
 Before you update:
 - Home Assistant 2026.2.2 or newer is required. On older versions the controls may not load.
