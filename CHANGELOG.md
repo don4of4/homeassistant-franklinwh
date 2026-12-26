@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2026.12.2
+Before you update:
+- Home Assistant 2026.2.2 or newer is required. On older versions the controls may not load.
+- A control that fails now raises an error, which stops an automation or script at that step. Add `continue_on_error: true` to the action if the rest should still run.
+- Entity IDs, names and settings stay the same.
+
+Changes:
 - A wrong or changed password is sent to FranklinWH once, not on every retry. Home Assistant then asks for the new password instead of leaving the account to lock after three attempts.
 - Platforms starting together share one login. They used to log in separately and cancel each other's session.
 - Deleting and re-adding the integration, or reloading it, uses the password you entered. The old one was kept until a restart.

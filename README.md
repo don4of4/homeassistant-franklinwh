@@ -8,9 +8,13 @@ This is the maintained continuation of [richo/homeassistant-franklinwh](https://
 
 ## Install
 
-HACS → Integrations → ⋮ → Custom repositories → add `https://github.com/don4of4/homeassistant-franklinwh` as an Integration. Install, restart Home Assistant, then Settings → Devices & Services → Add Integration → FranklinWH.
+Requires Home Assistant 2026.2.2 or newer.
 
-**Updating from 2026.8.0 or earlier:** the repository layout changed. If HACS reports "no manifest.json found", open the integration in HACS → ⋮ → **Update information**, then update again.
+Add `https://github.com/don4of4/homeassistant-franklinwh` as a custom repository of type Integration, in the Marketplace (Home Assistant 2026.11 and newer) or in HACS (older versions). Install it, restart Home Assistant, then go to Settings → Devices & Services → Add Integration → FranklinWH.
+
+After an update, restart Home Assistant as well. The new version is not active before that.
+
+**Updating from 2026.8.0 or earlier:** the repository layout changed. If HACS or the Marketplace reports "no manifest.json found", open the integration there → ⋮ → **Update information**, then update again.
 
 ## Connection types
 
@@ -70,7 +74,7 @@ Tests run in a throwaway container built from the Home Assistant image plus pyte
 tools/run-tests.sh            # FWH_IMAGE=<image> to pick a version, DOCKER="sudo docker" if you need sudo
 ```
 
-By default it uses the image your Home Assistant container runs, or the current stable release if there is none. CI runs the same suite.
+By default it uses the image your Home Assistant container runs, or the current stable release if there is none. CI runs the same suite on the current release and on the oldest supported one.
 
 The client under `api/` is synced by diffing against the upstream commit noted in its `__init__.py`. Nothing in this integration calls the installer-only `/manage/` endpoints; please keep it that way — probing them got an account disassociated from its device.
 

@@ -4,21 +4,34 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"  # catches breakage from new Home Assistant releases
+  workflow_dispatch:
 
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.14"
+            homeassistant: ">=2026.12"
+          - python: "3.13"
+            homeassistant: "==2026.2.2"  # the minimum in hacs.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: src
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
 
       - name: Install dependencies
-        run: pip install homeassistant pytest
+        # On a Python that is too old, pip quietly installs an older Home
+        # Assistant. The minimum version turns that into an error.
+        run: pip install "homeassistant${{ matrix.homeassistant }}" pytest
 
       - name: Run tests
         working-directory: src
