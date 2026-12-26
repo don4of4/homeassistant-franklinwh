@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 import logging
+import time
 
 from . import api as franklinwh
 import voluptuous as vol
@@ -87,6 +89,66 @@ class StaleDataCache:
         """Retrieve cached data."""
         assert self.last_data is not None, "Cache is not populated"
         return self.last_data
+
+
+# FranklinWH's counters for today. All of them start again at 0 around midnight.
+_DAILY_TOTALS = (
+    "battery_charge",
+    "battery_discharge",
+    "grid_import",
+    "grid_export",
+    "solar",
+    "generator",
+    "home_use",
+)
+# How long a lower total is held back. The cloud nearly always corrects itself on
+# the next poll; a total that stays lower for this long is taken as real.
+DIP_HOLD_SECONDS = 3600
+
+
+class SteadyTotals:
+    """Hold back brief drops in the daily energy totals.
+
+    For a poll or two the cloud reports a total slightly lower than before, or as
+    0. Home Assistant takes a drop of more than 10% for a new day and counts the
+    whole total again when it comes back.
+
+    The home's own use only falls when the day restarts, so that lets every total
+    through. The time limit covers a home that reports no use, totals that do not
+    all restart in the same reply, and a midnight missed during an outage.
+    """
+
+    def __init__(self) -> None:
+        """Start without a previous reading."""
+        self._held: dict[str, tuple[float, float]] = {}
+
+    def apply(self, stats: franklinwh.Stats) -> franklinwh.Stats:
+        """Return stats with brief drops replaced by the previous total."""
+        now = time.monotonic()
+        totals = stats.totals
+        previous_use = self._held.get("home_use")
+        new_day = (
+            previous_use is not None
+            and totals.home_use is not None
+            and totals.home_use < 0.9 * previous_use[0]
+        )
+        steady = {}
+        for name in _DAILY_TOTALS:
+            value = getattr(totals, name)
+            if value is None:
+                continue
+            held = self._held.get(name)
+            if (
+                held is not None
+                and not new_day
+                and value < held[0]
+                and now - held[1] <= DIP_HOLD_SECONDS
+            ):
+                steady[name] = held[0]
+            else:
+                self._held[name] = (value, now)
+        return replace(stats, totals=replace(totals, **steady))
+
 
 def supports_http2() -> bool:
     if HASS_MAJOR_VERSION > 2026:
@@ -277,11 +339,13 @@ async def _async_add_cloud_sensors(
     client = await get_shared_client(hass, username, password, gateway)
 
     cache = StaleDataCache()
+    steady_totals = SteadyTotals()
 
     async def _update_data() -> franklinwh.Stats:
-        return await _fetch_stats(
+        stats = await _fetch_stats(
             client, cache, tolerate_stale_data=tolerate_stale_data
         )
+        return steady_totals.apply(stats)
 
     coordinator = DataUpdateCoordinator[franklinwh.Stats](
         hass,
