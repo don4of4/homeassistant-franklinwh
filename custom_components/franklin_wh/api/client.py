@@ -755,8 +755,9 @@ class Client(HttpClientFactory):
         The app switches the newer smart-circuit module with command 387. An
         answer to 311 does not show that 311 is the right one: in issue #6 the
         gateway stored and reported what was written there without switching the
-        circuit. So 311 is only used if 387 is not answered. With probe=False an open question stays open, which saves
-        waiting for an answer that may not come.
+        circuit. So 311 is only used if 387 is not answered. With probe=False an
+        open question stays open, which saves waiting for an answer that may not
+        come.
         """
         if probe and self._newer_circuits is None:
             async with self._circuit_probe_lock:
