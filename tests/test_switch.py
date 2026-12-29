@@ -24,6 +24,9 @@ class FakeClient:
     async def _switch_status(self):
         return self._status
 
+    async def get_circuit_settings(self, probe=True):
+        return self._status
+
     async def set_smart_switch_state(self, state):
         self.writes.append(tuple(state))
         self._state = api.SwitchState([o if n is None else n for o, n in zip(self._state, state, strict=True)])

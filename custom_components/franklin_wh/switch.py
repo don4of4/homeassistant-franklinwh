@@ -228,7 +228,7 @@ class SmartCircuitSwitch(
                 for delay in CONFIRM_DELAYS:
                     await asyncio.sleep(delay)
                     try:
-                        latest = await self._client._switch_status()
+                        latest = await self._client.get_circuit_settings(probe=False)
                         state = await self._client.get_smart_switch_state(latest)
                     except Exception as err:  # noqa: BLE001 - any bad reply: ask again
                         problem = describe_exception(err)

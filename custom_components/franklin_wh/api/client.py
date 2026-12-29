@@ -462,6 +462,13 @@ def _raise_unless_accepted(reply: dict) -> None:
 # Pause before asking again for a tou list that came back empty.
 TOU_RETRY_DELAY = 2  # seconds
 
+# Which smart-circuit command a gateway understands is found out by asking. In
+# the reports so far, one without the newer command did not answer it at all, and
+# one with it answered in about a second. After this many tries without a usable
+# answer, while the older command was answered, the question is settled.
+CIRCUIT_PROBE_LIMIT = 10  # seconds
+CIRCUIT_PROBE_TRIES = 3
+
 
 # The fields of command 353 that get_stats() reports.
 _USAGE_FIELDS = (
@@ -589,6 +596,24 @@ class TokenFetcher(HttpClientFactory):
         return js["result"]
 
 
+# openAction in command 387
+_CIRCUIT_ACTIONS = {1: False, 2: True}
+_MERGED_MISMATCH = (
+    "Smart switches 1 and 2 are merged! Setting them to different values "
+    "could do bad things to your house. Aborting."
+)
+
+
+def _circuit_reply(answer: dict) -> dict:
+    """Return the gateway's reply to a circuit change, or raise if it said no."""
+    reply = json.loads(answer["result"]["dataArea"]) or {}
+    if reply.get("result") not in (0, None):
+        raise RequestRefusedException(
+            f"the gateway refused the change (result {reply['result']})"
+        )
+    return reply
+
+
 class Client(HttpClientFactory):
     """Client for interacting with FranklinWH gateway API."""
 
@@ -603,6 +628,10 @@ class Client(HttpClientFactory):
         self.snno = 0
         # Last complete smart-circuit reading; None in every field until then.
         self._last_usage: dict = dict.fromkeys(_USAGE_FIELDS)
+        # Whether circuits are switched with command 387; None: not known yet.
+        self._newer_circuits: bool | None = None
+        self._circuit_probes = 0
+        self._circuit_probe_lock = asyncio.Lock()
         self.session = self.get_client()
 
         # To log requests, use "Enable debug logging" on the integration page or
@@ -702,18 +731,92 @@ class Client(HttpClientFactory):
     async def get_smart_switch_state(self, status: dict | None = None) -> SwitchState:
         """Get the current state of the smart switches.
 
-        Read from SwNMode (command 311), which followed the app where pro_load
-        (command 203) did not, according to david2069/franklinwh-cloud.
-        pro_load is used for a circuit whose SwNMode is missing or is neither
-        on nor off. Pass `status` to use a _switch_status() you already have.
+        From openAction (command 387) on gateways that have it; a circuit that is
+        neither on nor off there is None. Otherwise read from SwNMode (command
+        311), which followed the app where pro_load (command 203) did not,
+        according to david2069/franklinwh-cloud. pro_load is used for a circuit
+        whose SwNMode is missing or is neither on nor off. Pass `status` to use
+        a get_circuit_settings() you already have.
         """
         if status is None:
-            status = await self._switch_status()
+            status = await self.get_circuit_settings()
+        if "smartSwitch" in status:
+            actions = {c["index"]: c.get("openAction") for c in status["smartSwitch"]}
+            return SwitchState([_CIRCUIT_ACTIONS.get(actions[n]) for n in (1, 2, 3)])
         switches = [status.get(f"Sw{n}Mode") for n in (1, 2, 3)]
         if any(x not in (0, 1) for x in switches):
             loads = (await self._status())["pro_load"]
             switches = [x if x in (0, 1) else loads[i] for i, x in enumerate(switches)]
         return SwitchState([x == 1 for x in switches])
+
+    async def get_circuit_settings(self, probe: bool = True) -> dict:
+        """Return the smart-circuit settings from the command this gateway acts on.
+
+        The app switches the newer smart-circuit module with command 387. An
+        answer to 311 does not show that 311 is the right one: in issue #6 the
+        gateway stored and reported what was written there without switching the
+        circuit. So 311 is only used if 387 is not answered. With probe=False an open question stays open, which saves
+        waiting for an answer that may not come.
+        """
+        if probe and self._newer_circuits is None:
+            async with self._circuit_probe_lock:
+                if self._newer_circuits is None and (block := await self._probe_circuits()):
+                    self._newer_circuits = True
+                    return block
+        if self._newer_circuits:
+            return await self._circuit_block()
+        status = await self._switch_status()
+        if probe and self._newer_circuits is None:
+            # Counted only now: the gateway is online and answers the older one.
+            self._circuit_probes += 1
+            if self._circuit_probes >= CIRCUIT_PROBE_TRIES:
+                self._newer_circuits = False
+        return status
+
+    async def _probe_circuits(self) -> dict | None:
+        """Return the reply to command 387, or None if there is no usable one."""
+        try:
+            async with asyncio.timeout(CIRCUIT_PROBE_LIMIT):
+                return await self._circuit_block()
+        except CREDENTIAL_ERRORS:
+            raise
+        except Exception as err:  # noqa: BLE001 - whatever it is, 311 is next
+            logging.getLogger(__name__).debug(
+                "No answer to the newer smart-circuit command: %s: %s", type(err).__name__, err
+            )
+            return None
+
+    # Sends a 387, the settings of the newer smart-circuit module. Captured from
+    # the app by jkt628: https://github.com/richo/franklinwh-python/issues/35
+    async def _circuit_block(self) -> dict:
+        payload = self._build_payload(387, {"opt": 0})
+        data = (await self._mqtt_send(payload))["result"]["dataArea"]
+        block = json.loads(data)
+        if (
+            not isinstance(block, dict)
+            or not isinstance(block.get("merge"), list)
+            or not isinstance(block.get("smartSwitch"), list)
+            or sorted(c.get("index", 0) for c in block["smartSwitch"]) != [1, 2, 3]
+        ):
+            raise InvalidDataException("the gateway did not report its circuit settings")
+        return block
+
+    async def _set_circuit_block(self, block: dict, state: SwitchState) -> dict:
+        """Switch circuits with command 387, given a block that was just read.
+
+        The whole block goes back. Without "merge" in it the gateway separates
+        circuits 1 and 2, which are one 240 V load where they are merged.
+        """
+        if any(block["merge"]) and state[0] != state[1]:
+            raise RuntimeError(_MERGED_MISMATCH)
+        circuits = []
+        for circuit in block["smartSwitch"]:
+            wanted = state[circuit["index"] - 1]
+            if wanted is not None:
+                circuit = circuit | {"openAction": 2 if wanted else 1}
+            circuits.append(circuit)
+        payload = self._build_payload(387, block | {"opt": 1, "smartSwitch": circuits})
+        return _circuit_reply(await self._mqtt_send(payload))
 
     async def set_smart_switch_state(self, state: SwitchState):
         """Set the state of the smart circuits.
@@ -727,7 +830,9 @@ class Client(HttpClientFactory):
         so read the state back.
         """
 
-        payload = await self._switch_status()
+        payload = await self.get_circuit_settings()
+        if payload and "smartSwitch" in payload:
+            return await self._set_circuit_block(payload, state)
         if not payload or "SwMerge" not in payload:
             # The whole block is sent back, so do not build on an empty one.
             raise InvalidDataException("the gateway did not report its circuit settings")
@@ -737,9 +842,7 @@ class Client(HttpClientFactory):
 
         if payload["SwMerge"] == 1:
             if state[0] != state[1]:
-                raise RuntimeError(
-                    "Smart switches 1 and 2 are merged! Setting them to different values could do bad things to your house. Aborting."
-                )
+                raise RuntimeError(_MERGED_MISMATCH)
 
         for i in range(3):
             sw = i + 1
@@ -758,13 +861,7 @@ class Client(HttpClientFactory):
                 payload[pro_load] = payload[mode] ^ 1
 
         wire_payload = self._build_payload(311, payload)
-        data = (await self._mqtt_send(wire_payload))["result"]["dataArea"]
-        reply = json.loads(data) or {}
-        if reply.get("result") not in (0, None):
-            raise RequestRefusedException(
-                f"the gateway refused the change (result {reply['result']})"
-            )
-        return reply
+        return _circuit_reply(await self._mqtt_send(wire_payload))
 
     # Sends a 203 which is a high level status
     async def _status(self):
