@@ -5,7 +5,8 @@ marked in client.py: a None guard in get_stats(), set_mode_reserve() from
 upstream PR #37, the installer-only /manage/ endpoint removed, one login shared
 by parallel requests, a refused login remembered, an explicit timeout, debug
 logging without private data (debug_log.py), mode and circuit changes that
-check what they send and what comes back, circuit state from SwNMode, and
+check what they send and what comes back, circuit state from SwNMode, command
+387 for the newer smart-circuit module (after jkt628/franklinwh-python, MIT), and
 statistics that survive a refused smart-circuit read (code 181). To sync,
 diff against that upstream commit.
 """

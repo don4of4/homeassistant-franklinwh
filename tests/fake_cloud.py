@@ -57,6 +57,8 @@ class FakeCloud:
             return reply(code=401, message="login again")
         if path.endswith("sendMqtt"):
             command = json.loads(request.content)["cmdType"]
+            if command == 387:  # not answered by gateways without it
+                raise httpx.ReadTimeout("")
             area = {
                 203: {"pro_load": [1, 0, 0], "name": "TOU"},
                 311: {"SwMerge": 0, "touMinSoc": 35},

@@ -65,6 +65,9 @@ class Gateway:
     async def _switch_status(self):
         return await self._read({f"Sw{n}Mode": int(on) for n, on in enumerate(self.circuits, 1)})
 
+    async def get_circuit_settings(self, probe=True):
+        return await self._switch_status()
+
     async def get_smart_switch_state(self, status=None):
         status = status or await self._switch_status()
         return api.SwitchState([status[f"Sw{n}Mode"] == 1 for n in (1, 2, 3)])
