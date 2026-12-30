@@ -102,7 +102,7 @@
       },
       "report_link": {
         "title": "Send the report",
-        "description": "1. On the FranklinWH integration page, open the menu (⋮) of this entry and choose **Download diagnostics**. The file has the record of the last requests and answers, without names, addresses, serial numbers or your login. Home Assistant adds your time zone and the list of your custom integrations.\n2. [Open the prepared issue on GitHub]({link}). You need a GitHub account.\n3. Drag the file into the **Diagnostics** field, read everything once, and submit."
+        "description": "1. On the FranklinWH integration page, open the menu (⋮) of this entry and choose **Download diagnostics**. The file has the record of the last requests and answers, without names, addresses, serial numbers or your login. Home Assistant adds your time zone and the list of your custom integrations.\n2. [Open the prepared issue on GitHub]({link}). You need a GitHub account.\n3. Drag the file into the **Diagnostics** field, read everything once, and submit it there.\n\nThe button below only closes this window."
       }
     }
   }
