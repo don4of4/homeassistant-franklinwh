@@ -19,6 +19,16 @@ FWH_IMAGE=ghcr.io/home-assistant/home-assistant:2026.2.2 tools/run-tests.sh
 
 By default it uses the image your Home Assistant container runs, or the current stable release if there is none. CI runs the same tests on the current release and on the oldest supported one.
 
+`tests/house.py` is a simulated house: one gateway that keeps its settings and answers as the cloud, over the local protocol and over Modbus, in the format of [recorded replies](tests/recorded/README.md). It can also answer late, ignore changes, report zeros or go silent. New tests of a whole change or fault belong in `tests/test_house.py`.
+
+## Trying a change by hand
+
+```sh
+tools/demo.sh
+```
+
+starts a Home Assistant with your checkout on the simulated house. Open http://localhost:8123 and sign in as `demo` / `demo`. Nothing reaches FranklinWH, and everything is gone when you stop it.
+
 ## Rules for changes
 
 - **Never call a `/manage/` endpoint.** They are for installers. Probing them got an account disconnected from its device.
