@@ -20,7 +20,7 @@ class FakeHass:
 
 
 class FakeClient:
-    def __init__(self, fetcher, gateway):
+    def __init__(self, fetcher, gateway, journal=None):
         self.fetcher = fetcher
         self.gateway = gateway
 

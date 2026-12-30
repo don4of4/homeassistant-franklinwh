@@ -4,7 +4,7 @@ Thank you for helping. Bug reports, readings from other gateways and pull reques
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose) with the integration version, the connection type, the aGate firmware and the `franklin_wh` log lines. Debug logs leave out the login token, gateway ID, serial numbers and names, but please read them once before you post them.
+[Open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose) or let the integration prepare one: see [Reporting a problem](README.md#reporting-a-problem) in the README. The diagnostics file leaves out the login, gateway ID, serial numbers and names, but please look through it once before you post it.
 
 ## Running the tests
 

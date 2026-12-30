@@ -2,6 +2,9 @@
 
 ## Unreleased
 - New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The README listed reserve control, but there was no entity for it.
+- **Report a problem** under Settings → Devices & Services → FranklinWH → Configure prepares a GitHub issue with the versions, the connection type and the latest errors. You read and submit it yourself.
+- **Download diagnostics** gives a file to attach: the states, and a record of the last hour of requests and answers plus the last 100 failures and changes. Names, addresses, serial numbers and the login are taken out before anything is stored.
+- **Keep a longer record** (off by default) keeps 24 hours, also across restarts, for problems that are hard to catch.
 - An export limit of 0 kW stays when you change the export mode. Switching to `solar_and_apower` used to remove the limit.
 - Setting an export limit while the export mode is `no_export` is now an error that says what to do. FranklinWH keeps no limit in that mode, so the value was lost without a message. An automation that sets both has to set the mode first.
 - Export mode and limit changed at the same moment both take effect. One used to undo the other. The same goes for several smart circuits on Home Assistant 2026.2.2.

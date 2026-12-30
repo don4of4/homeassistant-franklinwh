@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import logging
 from typing import Any
 
@@ -58,7 +59,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up FranklinWH from a config entry."""
+    from .journal import start_journal  # noqa: PLC0415
+
     hass.data.setdefault(DOMAIN, {})
+    await start_journal(hass, entry)
 
     conn_type = entry.data.get("connection_type", "cloud")
 
@@ -93,6 +97,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unloaded
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up after an entry that was deleted."""
+    from .journal import remove_journal  # noqa: PLC0415
+
+    await remove_journal(hass, entry)
+
+
 # ── Shared helpers (used by YAML platforms and config entry platforms) ──
 
 
@@ -122,7 +133,10 @@ async def get_shared_client(
 
     if key not in hass.data[DOMAIN]:
         _LOGGER.debug("Creating shared FranklinWH client")
+        from .journal import get_journal  # noqa: PLC0415
         from .sensor import supports_http2  # noqa: PLC0415
+
+        journal = get_journal(hass, gateway)
 
         fetcher = next(
             (
@@ -150,10 +164,10 @@ async def get_shared_client(
                 )
 
             franklinwh.HttpClientFactory.set_client_factory(get_client)
-            client = franklinwh.Client(fetcher, gateway)
+            client = franklinwh.Client(fetcher, gateway, journal=journal)
         else:
             client = await hass.async_add_executor_job(
-                franklinwh.Client, fetcher, gateway
+                partial(franklinwh.Client, fetcher, gateway, journal=journal)
             )
         hass.data[DOMAIN][key] = client
 

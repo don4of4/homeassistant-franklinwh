@@ -1,0 +1,50 @@
+name: Bug report
+description: Something is wrong or missing
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest way is from Home Assistant: **Settings → Devices & Services → FranklinWH → Configure → Report a problem** fills in most of this.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Of the integration (Marketplace or HACS → FranklinWH) and of Home Assistant
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection type
+      options:
+        - Local + Cloud
+        - Local
+        - Cloud
+        - YAML
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: aGate firmware
+      description: FranklinWH app → Device Info
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and when did it happen?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        On the FranklinWH integration page, open the menu (⋮) of the entry, choose **Download diagnostics**, and drag the file in here.
+        It leaves out names, addresses, serial numbers and your login. Please look through it once anyway: issues are public.
+  - type: textarea
+    id: errors
+    attributes:
+      label: Latest errors
+      description: Or the `franklin_wh` lines from Settings → System → Logs
+      render: text
