@@ -7,15 +7,31 @@ from collections.abc import Awaitable, Mapping
 import json
 import logging
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
+    __version__ as HA_VERSION,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
+from homeassistant.loader import async_get_integration
 
 from . import DOMAIN, api as franklinwh, describe_exception, entry_gateway
 from .cloud import TIME_LIMIT
+from .journal import OPTION_LONG, get_journal
 from .modbus import DEFAULT_PORT, MODBUS_RETRY_WINDOW, ModbusReadError, _read_block
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,6 +108,12 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for FranklinWH."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> FranklinWHOptionsFlow:
+        """Return what "Configure" opens."""
+        return FranklinWHOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize."""
@@ -275,3 +297,93 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                 "detail": detail,
             },
         )
+
+
+# GitHub refuses addresses longer than about 8000 characters.
+MAX_LINK = 7000
+
+
+class FranklinWHOptionsFlow(OptionsFlow):
+    """Report a problem, or keep a longer record for one."""
+
+    _link = ""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the choices."""
+        return self.async_show_menu(step_id="init", menu_options=["report", "record"])
+
+    async def async_step_record(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose how long the record is kept."""
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        return self.async_show_form(
+            step_id="record",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        OPTION_LONG, default=self.config_entry.options.get(OPTION_LONG, False)
+                    ): bool
+                }
+            ),
+        )
+
+    async def async_step_report(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask what is wrong, and prepare the GitHub issue."""
+        if user_input is not None:
+            self._link = await self._issue_link(user_input["summary"], user_input["details"])
+            return await self.async_step_report_link()
+        return self.async_show_form(
+            step_id="report",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("summary"): str,
+                    vol.Required("details"): TextSelector(TextSelectorConfig(multiline=True)),
+                }
+            ),
+            last_step=False,
+        )
+
+    async def async_step_report_link(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the link. Nothing is sent from here: the user reads and submits it."""
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="report_link",
+            data_schema=vol.Schema({}),
+            description_placeholders={"link": self._link},
+        )
+
+    async def _issue_link(self, summary: str, details: str) -> str:
+        """Return the address of a new issue with everything known filled in."""
+        entry = self.config_entry
+        integration = await async_get_integration(self.hass, DOMAIN)
+        journal = get_journal(self.hass, entry_gateway(entry))
+        fields = {
+            "template": "bug_report.yml",
+            "title": summary,
+            "version": f"{integration.version} on Home Assistant {HA_VERSION}",
+            "connection": {
+                "modbus": "Local", "cloud": "Cloud", "both": "Local + Cloud"
+            }[entry.data.get("connection_type", "cloud")],
+            "firmware": entry.data.get("firmware", ""),
+            "what": details,
+        }
+        errors = journal.last_errors(10)
+        while True:
+            link = f"{integration.issue_tracker}/new?" + urlencode(
+                fields | {"errors": "\n".join(errors)}
+            )
+            if len(link) <= MAX_LINK:
+                return link
+            if errors:
+                errors.pop(0)
+            else:
+                fields["what"] = fields["what"][: len(fields["what"]) * 3 // 4]

@@ -23,7 +23,7 @@ Monitor and control a FranklinWH home battery from Home Assistant. Live readings
 
 This is an unofficial project, not affiliated with or supported by FranklinWH.
 
-[Installation](#installation) · [Connection types](#connection-types) · [Entities](#entities) · [Controls](#controls) · [Energy dashboard](#energy-dashboard) · [Example](#example-reserve-from-the-solar-forecast) · [Troubleshooting](#troubleshooting) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Installation](#installation) · [Connection types](#connection-types) · [Entities](#entities) · [Controls](#controls) · [Energy dashboard](#energy-dashboard) · [Example](#example-reserve-from-the-solar-forecast) · [Troubleshooting](#troubleshooting) · [Reporting a problem](#reporting-a-problem) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## Installation
 
@@ -161,11 +161,22 @@ actions:
 | Code 181 (operation without permission) | FranklinWH refused a read, usually the one for the smart circuits. Circuit and V2L sensors keep their last value; the others keep updating. |
 | The operating mode is unknown with Cloud | Please [open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose) with the `franklin_wh` log lines. Your firmware may use profile IDs we have not seen. |
 
-**Logs:** Settings → System → Logs, filter `franklin_wh`. For more detail, use **Enable debug logging** on the integration page. Those logs leave out the login token, gateway ID, serial numbers and names.
+## Reporting a problem
+
+Open **Settings → Devices & Services → FranklinWH → Configure → Report a problem**. It asks what happened and prepares a GitHub issue with the versions, the connection type and the latest errors filled in. Nothing is sent until you have read and submitted it on GitHub.
+
+Please attach the file from **Download diagnostics** (menu ⋮ of the entry). It holds the current values and a record of what the integration asked FranklinWH and the aGate, and what they answered:
+
+- the last hour of reads, and the last 100 failures and changes since Home Assistant started
+- without names, addresses, serial numbers, gateway ID or login; they are taken out before anything is stored
+
+If a problem is hard to catch, switch on **Configure → Keep a longer record** while you wait for it. It keeps 24 hours, also across restarts.
+
+You can also read the log under Settings → System → Logs, filter `franklin_wh`.
 
 ## Help and contributing
 
-Found a bug, or missing something? [Open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose). Reports from other gateways and firmware versions are especially useful.
+Missing something? [Open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose). For a bug, start with [Reporting a problem](#reporting-a-problem). Reports from other gateways and firmware versions are especially useful.
 
 Pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the tests and which FranklinWH endpoints are off limits. Every change is tested on the current Home Assistant release and on the oldest supported one.
 

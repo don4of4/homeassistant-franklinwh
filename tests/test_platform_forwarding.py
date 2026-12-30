@@ -1,10 +1,21 @@
 """__init__.async_setup_entry must forward the right platforms per connection type."""
 
+import pytest
 from conftest import FakeEntry, run
 
 from homeassistant.const import Platform
 
-from custom_components.franklin_wh import async_setup_entry, async_unload_entry
+from custom_components.franklin_wh import async_setup_entry, async_unload_entry, journal
+
+
+@pytest.fixture(autouse=True)
+def no_journal(monkeypatch):
+    """It needs a real Home Assistant; see test_journal.py."""
+
+    async def start(hass, entry):
+        pass
+
+    monkeypatch.setattr(journal, "start_journal", start)
 
 
 class FakeHass:

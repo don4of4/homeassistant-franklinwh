@@ -175,13 +175,18 @@ async def _modbus_read(
 
 
 async def _read_block(
-    host: str, port: int, addr: int, count: int, retry_until: float
+    host: str, port: int, addr: int, count: int, retry_until: float, journal: Any = None
 ) -> bytes:
     """_modbus_read(), repeated after a failure until `retry_until` (loop time)."""
     attempt = 1
     while True:
         try:
-            return await _modbus_read(host, port, addr, count)
+            if journal is None:
+                return await _modbus_read(host, port, addr, count)
+            with journal.exchange("modbus", f"{addr}, {count}") as result:
+                data = await _modbus_read(host, port, addr, count)
+                result["got"] = list(struct.unpack(f">{len(data) // 2}H", data[: len(data) // 2 * 2]))
+            return data
         except ModbusReadError as err:
             _LOGGER.debug(
                 "Modbus read at addr %d failed (attempt %d): %s", addr, attempt, err
@@ -204,7 +209,7 @@ def _s16(data: bytes, offset: int) -> int:
     return struct.unpack(">h", data[offset * 2 : (offset + 1) * 2])[0]
 
 
-async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
+async def _read_all_registers(host: str, port: int, journal: Any = None) -> dict[str, Any]:
     """Read all register blocks and parse into a data dict."""
     data: dict[str, Any] = {}
     retry_until = asyncio.get_running_loop().time() + MODBUS_RETRY_WINDOW
@@ -212,13 +217,13 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
     async def optional(addr: int, count: int) -> bytes | None:
         """Read a block the other sensors can do without."""
         try:
-            return await _read_block(host, port, addr, count, retry_until)
+            return await _read_block(host, port, addr, count, retry_until, journal)
         except ModbusReadError:
             return None
 
     # Model 713: SOC & battery DC voltage (addr 1035, len 7)
     try:
-        m713 = await _read_block(host, port, 1035, 7, retry_until)
+        m713 = await _read_block(host, port, 1035, 7, retry_until, journal)
         if len(m713) < 8:
             raise ModbusReadError(f"answer too short ({len(m713)} bytes)")
     except ModbusReadError as err:
@@ -404,12 +409,13 @@ def _create_coordinator(
     host: str,
     port: int,
     update_interval: timedelta,
+    journal: Any = None,
 ) -> DataUpdateCoordinator[dict[str, Any]]:
     """Create a Modbus data update coordinator."""
 
     async def _update_data() -> dict[str, Any]:
         try:
-            return await _read_all_registers(host, port)
+            return await _read_all_registers(host, port, journal)
         except UpdateFailed:
             raise
         except Exception as err:
@@ -467,12 +473,15 @@ async def async_setup_entry(
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     serial = entry.data.get("serial", "")
 
-    from . import entry_prefix  # noqa: PLC0415
+    from . import entry_gateway, entry_prefix  # noqa: PLC0415
+    from .journal import get_journal  # noqa: PLC0415
 
     prefix = entry_prefix(entry)
     update_interval = timedelta(seconds=DEFAULT_UPDATE_INTERVAL)
 
-    coordinator = _create_coordinator(hass, host, port, update_interval)
+    coordinator = _create_coordinator(
+        hass, host, port, update_interval, get_journal(hass, entry_gateway(entry))
+    )
     await coordinator.async_refresh()
 
     hass.data.setdefault(DOMAIN, {})

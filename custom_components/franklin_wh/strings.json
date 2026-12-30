@@ -44,5 +44,35 @@
       "already_configured": "This device is already configured",
       "reauth_successful": "The new password works. FranklinWH is reloading."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "FranklinWH",
+        "menu_options": {
+          "report": "Report a problem",
+          "record": "Keep a longer record"
+        }
+      },
+      "record": {
+        "title": "Keep a longer record",
+        "description": "The integration always remembers what it asked FranklinWH and the aGate during the last hour, and the last 100 failures and changes, until Home Assistant restarts. Switch this on while you wait for a problem to happen again: it then keeps 24 hours, also across restarts. Names, addresses, serial numbers and your login are taken out before anything is stored. The record leaves your system only if you download the diagnostics and share them.",
+        "data": {
+          "long_record": "Keep the record for 24 hours"
+        }
+      },
+      "report": {
+        "title": "Report a problem",
+        "description": "This prepares an issue on GitHub. Nothing is sent before you have read and submitted it there. Issues are public.",
+        "data": {
+          "summary": "What is wrong, in a few words",
+          "details": "What did you do, what happened, and when?"
+        }
+      },
+      "report_link": {
+        "title": "Send the report",
+        "description": "1. On the FranklinWH integration page, open the menu (⋮) of this entry and choose **Download diagnostics**. The file has the record of the last requests and answers, without names, addresses, serial numbers or your login. Home Assistant adds your time zone and the list of your custom integrations.\n2. [Open the prepared issue on GitHub]({link}). You need a GitHub account.\n3. Drag the file into the **Diagnostics** field, read everything once, and submit."
+      }
+    }
   }
 }

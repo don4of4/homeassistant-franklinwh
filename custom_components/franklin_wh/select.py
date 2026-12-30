@@ -28,6 +28,7 @@ from homeassistant.exceptions import (
 )
 
 from . import cloud, describe_exception, entry_gateway, entry_prefix
+from .journal import get_journal
 from .local import LocalGateway, LocalGatewayError, active_mode, available_modes
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -354,7 +355,10 @@ async def _async_add_selects(
     from . import get_shared_client  # noqa: PLC0415
 
     client = await get_shared_client(hass, username, password, gateway)
-    local = LocalGateway(local_host) if local_host else None
+    local = None
+    if local_host:
+        local = LocalGateway(local_host)
+        local.journal = get_journal(hass, gateway)
 
     coordinator = cloud.CloudCoordinator[dict](
         hass,

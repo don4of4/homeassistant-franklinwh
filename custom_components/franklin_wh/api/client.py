@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import time
+from typing import Any
 import zlib
 
 import httpx
@@ -617,10 +618,19 @@ def _circuit_reply(answer: dict) -> dict:
 class Client(HttpClientFactory):
     """Client for interacting with FranklinWH gateway API."""
 
+    _journal: Any = None
+
     def __init__(
-        self, fetcher: TokenFetcher, gateway: str, url_base: str = DEFAULT_URL_BASE
+        self,
+        fetcher: TokenFetcher,
+        gateway: str,
+        url_base: str = DEFAULT_URL_BASE,
+        journal: Any = None,
     ) -> None:
-        """Initialize the Client with the provided TokenFetcher, gateway ID, and optional URL base."""
+        """Initialize the Client with the provided TokenFetcher, gateway ID, and optional URL base.
+
+        `journal` records the requests, see journal.py of the integration.
+        """
         self.fetcher = fetcher
         self.gateway = gateway
         self.url_base = url_base
@@ -640,6 +650,9 @@ class Client(HttpClientFactory):
         #   logs:
         #     custom_components.franklin_wh: debug
         debug_log.attach(self.session, logging.getLogger(__name__))
+        self._journal = journal
+        if journal is not None:
+            debug_log.record(self.session, journal)
 
     async def _authorized(self, send):
         """Return the reply to send(token), renewing the token once on a 401.
@@ -717,9 +730,12 @@ class Client(HttpClientFactory):
         invalidated - adopt it rather than logging in again (which would in
         turn invalidate theirs).
         """
-        self.token = await self.fetcher.replace_token(
-            self.token if rejected is None else rejected
-        )
+        rejected = self.token if rejected is None else rejected
+        if self._journal is None:
+            self.token = await self.fetcher.replace_token(rejected)
+            return
+        with self._journal.exchange("cloud", "login"):
+            self.token = await self.fetcher.replace_token(rejected)
 
     async def get_accessories(self):
         """Get the list of accessories connected to the gateway."""

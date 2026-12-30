@@ -27,6 +27,7 @@ _MODE_NAMES = {"tou", "time of use", "self consumption", "emergency backup"}
 # Times, dates, versions and small numbers sent as text.
 _PLAIN = re.compile(r"[\d:.,/ +-]{0,10}")
 # Serial numbers and e-mail addresses inside a server message.
+_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:[0-9a-fA-F]{1,4}:+){3,}[0-9a-fA-F]{0,4}")
 _IDENTIFIER = re.compile(r"\S+@\S+|\b(?=\w*\d)\w{10,}\b")
 
 
@@ -53,10 +54,15 @@ def scrub(value: Any, key: str = "") -> Any:
         except ValueError:
             return HIDDEN
     if key == "message":
-        return _IDENTIFIER.sub(HIDDEN, value)
+        return scrub_text(value)
     if _PLAIN.fullmatch(value) or value.lower() in _MODE_NAMES:
         return value
     return HIDDEN
+
+
+def scrub_text(text: str) -> str:
+    """Return a message without addresses, serial numbers and e-mail addresses."""
+    return _IDENTIFIER.sub(HIDDEN, _IP.sub(HIDDEN, text))
 
 
 def _body(content: bytes, content_type: str) -> Any:
@@ -69,6 +75,42 @@ def _body(content: bytes, content_type: str) -> Any:
     except ValueError:
         # Such as the HTML page of a 502.
         return f"<{len(content)} bytes of {content_type or 'unknown type'}>"
+
+
+def record(session: httpx.AsyncClient, journal: Any) -> None:
+    """Put each request on `session`, answered or not, into `journal`."""
+    send = session.send
+
+    async def recorded(request: httpx.Request, **options: Any) -> httpx.Response:
+        call = request.url.path.rsplit("/", 1)[-1]
+        sent = _body(request.content, request.headers.get("Content-Type", ""))
+        sent = {
+            k: v
+            for k, v in {**dict(request.url.params), **(sent if isinstance(sent, dict) else {})}.items()
+            if k != "lang"
+        }
+        area = sent.get("dataArea")
+        if command := sent.get("cmdType"):
+            call += f" {command}"
+        change = "/update" in request.url.path or call.startswith("set") or (
+            isinstance(area, dict) and area.get("opt") == 1 and command != 203
+        )
+        with journal.exchange("cloud", call, sent, change=change) as result:
+            response = await send(request, **options)
+            await response.aread()
+            result["status"] = response.status_code
+            try:
+                result["got"] = got = json.loads(response.content)
+            except ValueError:  # such as the HTML page of a 502
+                got = None
+                result["bytes"] = len(response.content)
+            # 401 is routine: the FranklinWH app took over the login.
+            result["failed"] = response.status_code != 200 or (
+                isinstance(got, dict) and got.get("code") not in (200, 401)
+            )
+        return response
+
+    session.send = recorded
 
 
 def attach(session: httpx.AsyncClient, logger: logging.Logger) -> None:

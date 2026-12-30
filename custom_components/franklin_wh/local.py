@@ -204,10 +204,11 @@ class FrameBuffer:
 class _Session:
     """One connect + login; requests are addressed to the serial it learned."""
 
-    def __init__(self, reader, writer, timeout: float) -> None:
+    def __init__(self, reader, writer, timeout: float, journal: Any = None) -> None:
         self._reader = reader
         self._writer = writer
         self._timeout = timeout
+        self._journal = journal
         self._frames = FrameBuffer()
         self._pending: list[Frame] = []
         self._snno = 0
@@ -231,6 +232,16 @@ class _Session:
             self._pending.extend(self._frames.feed(chunk))
 
     async def request(self, cmd_type: int, data_area: Any) -> dict[str, Any]:
+        """Send a command and return the data of the reply."""
+        if self._journal is None:
+            return await self._request(cmd_type, data_area)
+        with self._journal.exchange(
+            "local", str(cmd_type), data_area, change=cmd_type == CMD_MODE_SET
+        ) as result:
+            result["got"] = reply = await self._request(cmd_type, data_area)
+        return reply
+
+    async def _request(self, cmd_type: int, data_area: Any) -> dict[str, Any]:
         self._snno += 1
         self._writer.write(
             encode_frame(
@@ -265,8 +276,14 @@ class LocalGateway:
     """
 
     def __init__(
-        self, host: str, port: int = DEFAULT_PORT, timeout: float = DEFAULT_TIMEOUT
+        self,
+        host: str,
+        port: int = DEFAULT_PORT,
+        timeout: float = DEFAULT_TIMEOUT,
+        journal: Any = None,
     ) -> None:
+        """`journal` records the requests, see journal.py."""
+        self.journal = journal
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -283,7 +300,7 @@ class LocalGateway:
                 "connect", f"{self.host}:{self.port}: {type(err).__name__} {err}".strip()
             ) from err
         try:
-            session = _Session(reader, writer, self.timeout)
+            session = _Session(reader, writer, self.timeout, self.journal)
             try:
                 await session.login()
             except LocalGatewayError as err:
