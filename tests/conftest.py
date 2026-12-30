@@ -73,6 +73,9 @@ class FakeEntry:
         self.entry_id = "test-entry"
         self.title = "FranklinWH Test"
 
+    def async_create_background_task(self, hass, coro, name):
+        coro.close()
+
 
 @pytest.fixture
 def cloud_entry():

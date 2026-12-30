@@ -7,11 +7,9 @@ cloud behind httpx.MockTransport and an aGate on localhost sockets.
 
 import asyncio
 from contextlib import asynccontextmanager
-import json
 import struct
 import tempfile
 from types import MappingProxyType
-from urllib.parse import parse_qsl
 
 import httpx
 from fake_cloud import FakeCloud, reply
@@ -238,7 +236,8 @@ class Agate(FakeGate):
             local_server.close()
 
 
-CLOUD = {"username": "user@example.com", "password": "pw", "gateway_id": GATEWAY}
+LOGIN = {"username": "user@example.com", "password": "pw"}
+CLOUD = {**LOGIN, "gateway_id": GATEWAY}
 
 
 @asynccontextmanager

@@ -8,9 +8,11 @@ the change needs a migration. A new entity only needs a new line.
 
 import pytest
 from conftest import run
-from fake_home import CLOUD, GATEWAY, SERIAL, Agate, Site, add_entry, home, running, use_cloud
+from fake_home import (
+    CLOUD, FIRMWARE, GATEWAY, SERIAL, Agate, Site, add_entry, home, running, use_cloud,
+)
 
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 # unique id without the serial | entity id | name | unit | state class
@@ -68,6 +70,11 @@ _smart_circuit_3          | switch.franklinwh_car                      | Frankli
 """
 
 
+def the_device(hass, entry):
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    return device
+
+
 def table(owner, *parts):
     rows = [line.split("|") for part in parts for line in part.strip().splitlines()]
     return {owner + row[0].strip(): tuple(cell.strip() for cell in row[1:]) for row in rows}
@@ -101,6 +108,60 @@ def test_entities_of_a_connection_type_keep_their_identity(monkeypatch, kind, ex
     async def scenario():
         async with running(monkeypatch, kind) as (hass, _):
             assert found(hass) == expected
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("kind", ["modbus", "cloud", "both"])
+def test_an_entry_from_before_there_was_a_device_keeps_its_names(monkeypatch, kind):
+    """The registry of such an entry has the prefix in every name and no device."""
+
+    async def scenario():
+        async with running(monkeypatch, kind) as (hass, entry):
+            now = found(hass)
+            await hass.config_entries.async_unload(entry.entry_id)
+            registry = er.async_get(hass)
+            for entity in list(registry.entities.values()):
+                full = now[entity.unique_id][1]
+                registry.async_update_entity(
+                    entity.entity_id, device_id=None, original_name=full
+                )
+            dr.async_get(hass).async_remove_device(the_device(hass, entry).id)
+            assert len(registry.entities) == len(now)
+
+            await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            assert found(hass) == now
+            device = the_device(hass, entry)
+            assert {e.device_id for e in registry.entities.values()} == {device.id}
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("kind", "prefix", "owner", "firmware"),
+    [("both", "Barn", SERIAL, FIRMWARE), ("cloud", "FranklinWH", GATEWAY, None)],
+)
+def test_the_device_is_named_like_the_prefix(monkeypatch, kind, prefix, owner, firmware):
+    async def scenario():
+        async with running(monkeypatch, kind, prefix=prefix) as (hass, entry):
+            device = the_device(hass, entry)
+            assert (device.name, device.serial_number, device.sw_version) == (
+                prefix, owner, firmware,
+            )
+            assert device.manufacturer == "FranklinWH" and device.model.startswith("aGate")
+            name = hass.states.get(f"sensor.{prefix.lower()}_home_use").name
+            assert name == f"{prefix} Home Use"
+
+    run(scenario())
+
+
+def test_the_device_shows_the_firmware_after_an_update(monkeypatch):
+    async def scenario():
+        async with running(monkeypatch, "modbus", firmware="V0") as (hass, entry):
+            await hass.async_block_till_done(wait_background_tasks=True)
+            device = the_device(hass, entry)
+            assert device.sw_version == entry.data["firmware"] == FIRMWARE
 
     run(scenario())
 

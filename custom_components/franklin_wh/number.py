@@ -24,7 +24,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from . import api as franklinwh, cloud, describe_exception, entry_gateway, entry_prefix
+from . import (
+    api as franklinwh,
+    cloud,
+    describe_exception,
+    entry_gateway,
+    entry_prefix,
+    on_device,
+)
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -221,7 +228,10 @@ async def _async_add_numbers(
     await asyncio.gather(coordinator.async_refresh(), reserves.async_refresh())
 
     async_add_entities(
-        [ExportLimitNumber(coordinator, prefix, unique_id, client, max_export_kw)]
+        on_device(
+            config_entry,
+            [ExportLimitNumber(coordinator, prefix, unique_id, client, max_export_kw)],
+        )
     )
 
     added: set[str] = set()
@@ -232,7 +242,10 @@ async def _async_add_numbers(
         added.update(new)
         if new:
             async_add_entities(
-                [ModeReserveNumber(reserves, prefix, unique_id, client, mode) for mode in new]
+                on_device(
+                    config_entry,
+                    [ModeReserveNumber(reserves, prefix, unique_id, client, mode) for mode in new],
+                )
             )
 
     # Also after later reads: the first one may fail, and a mode can be added

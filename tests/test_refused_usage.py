@@ -84,4 +84,4 @@ def test_other_failures_of_the_same_read_still_count_as_failures(cloud_server):
 
 def test_setup_accepts_a_system_without_the_module(cloud_server):
     cloud_server(override=Usage())
-    assert run(config_flow._test_cloud("user@example.com", "pw", "GW123")) is None
+    assert run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "pw"), "GW123")) is None

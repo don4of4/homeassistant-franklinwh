@@ -31,7 +31,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from . import api as franklinwh
-from . import cloud, describe_exception, entry_gateway, entry_prefix
+from . import cloud, describe_exception, entry_gateway, entry_prefix, on_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,11 +121,15 @@ async def async_setup_entry(
         raise PlatformNotReady(
             f"Could not read the smart circuits ({describe_exception(layout)})"
         ) from layout
+    prefix = entry_prefix(entry)
     async_add_entities(
-        [
-            SmartCircuitSwitch(coordinator, client, entry_prefix(entry), unique_id, name, indices)
-            for name, indices in layout
-        ]
+        on_device(
+            entry,
+            [
+                SmartCircuitSwitch(coordinator, client, prefix, unique_id, name, indices)
+                for name, indices in layout
+            ],
+        )
     )
 
 

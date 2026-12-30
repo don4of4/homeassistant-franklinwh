@@ -133,7 +133,7 @@ def test_a_token_rejected_twice_says_so(cloud_server):
 
 def test_setup_with_a_wrong_password_uses_one_attempt(cloud_server):
     server = cloud_server(password="wrong")
-    key, detail = run(config_flow._test_cloud("user@example.com", "bad", "GW123"))
+    key, detail = run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "bad"), "GW123"))
     assert key == "invalid_auth" and "2 chances" in detail
     assert server.logins == 1
 
@@ -145,23 +145,23 @@ def test_setup_during_a_cloud_outage_does_not_blame_the_password(cloud_server):
         raise httpx.ReadTimeout("")
 
     cloud_server(override=slow)
-    key, detail = run(config_flow._test_cloud("user@example.com", "pw", "GW123"))
+    key, detail = run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "pw"), "GW123"))
     assert (key, detail) == ("cloud_unavailable", "ReadTimeout")
 
     cloud_server(override=lambda r: httpx.Response(502, text="<html>"))
-    assert run(config_flow._test_cloud("user@example.com", "pw", "GW123"))[0] == "cloud_unavailable"
+    assert run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "pw"), "GW123"))[0] == "cloud_unavailable"
 
 
 def test_setup_with_a_wrong_gateway_points_at_the_gateway(cloud_server):
     from fake_cloud import reply
 
     cloud_server(override=lambda r: reply(None) if "CompositeInfo" in r.url.path else None)
-    assert run(config_flow._test_cloud("user@example.com", "pw", "NOPE"))[0] == "gateway_unreadable"
+    assert run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "pw"), "NOPE"))[0] == "gateway_unreadable"
 
 
 def test_setup_with_good_credentials_reports_no_error(cloud_server):
     server = cloud_server()
-    assert run(config_flow._test_cloud("user@example.com", "pw", "GW123")) is None
+    assert run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "pw"), "GW123")) is None
     assert server.logins == 1
 
 

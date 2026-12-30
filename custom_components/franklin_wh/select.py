@@ -27,7 +27,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 
-from . import cloud, describe_exception, entry_gateway, entry_prefix
+from . import cloud, describe_exception, entry_gateway, entry_prefix, on_device
 from .journal import get_journal
 from .local import LocalGateway, LocalGatewayError, active_mode, available_modes
 import homeassistant.helpers.config_validation as cv
@@ -373,10 +373,13 @@ async def _async_add_selects(
     await coordinator.async_refresh()
 
     async_add_entities(
-        [
-            OperatingModeSelect(coordinator, prefix, unique_id, client, local),
-            ExportModeSelect(coordinator, prefix, unique_id, client),
-        ]
+        on_device(
+            config_entry,
+            [
+                OperatingModeSelect(coordinator, prefix, unique_id, client, local),
+                ExportModeSelect(coordinator, prefix, unique_id, client),
+            ],
+        )
     )
 
 
