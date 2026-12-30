@@ -54,7 +54,8 @@ class FakeCloud:
 
     async def get_tou_settings(self):
         self.calls.append("get_tou_settings")
-        raise RuntimeError("no tou list in this fake")
+        profiles = {1: {"soc": 25}, 2: {"soc": 33}, 3: {"soc": 100}}
+        return {"active_id": 1, "profiles": profiles, "stromEn": 0}
 
     async def set_mode(self, mode):
         self.modes_set.append(mode)

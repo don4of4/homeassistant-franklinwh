@@ -164,35 +164,6 @@ async def _read_operating_mode(client) -> tuple[str | None, int | None]:
     return mode, reserve
 
 
-async def _read_reserve_for_mode(client, mode: str) -> int | None:
-    """Read the reserve SOC the device already holds for `mode`.
-
-    Mode changes must send a reserve SOC, and franklinwh defaults it to 20 (100
-    for emergency backup) when the caller omits it. Passing the *current* mode's
-    reserve is wrong too, since each mode keeps its own. Reading the target
-    mode's own value back out preserves it, and works even when runingMode is
-    unrecognised — the reserve fields are readable regardless.
-    """
-    try:
-        settings = await client.get_tou_settings()
-        profile = settings["profiles"].get(_WORK_MODE_BY_NAME[mode]) or {}
-        if profile.get("soc") is not None:
-            return int(profile["soc"])
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("get_tou_settings failed (%s) — trying _switch_status", err)
-
-    key = _MODE_SOC_KEYS[mode]
-    sw = await client._switch_status()
-    value = sw.get(key)
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        _LOGGER.warning("Reserve SOC %s has a non-numeric value %r", key, value)
-        return None
-
-
 async def _read_export_settings(client) -> tuple[str | None, float | None]:
     """Read the current grid export mode and limit from the API.
 
@@ -513,24 +484,30 @@ class OperatingModeSelect(FranklinSelectBase):
                 self.coordinator.refresh_soon()
                 return
 
+        # Only the mode list has the reserve in force. Command 311 has fields for
+        # it too, but they can be out of date: one aGate X reports 20% there for
+        # a reserve of 35%.
         try:
-            soc = await cloud.read_cloud(
-                lambda: _read_reserve_for_mode(self._client, option)
-            )
+            settings = await cloud.read_cloud(self._client.get_tou_settings)
         except Exception as err:
             raise HomeAssistantError(
                 f"Cannot switch to {option}: its reserve SOC could not be read "
                 f"({describe_exception(err)}), and changing mode without it would "
                 "overwrite your reserve SOC with a default."
             ) from err
-        if soc is None:
+        profile = settings["profiles"].get(_WORK_MODE_BY_NAME[option])
+        if profile is None:
+            raise _no_programme(option)
+        try:
+            soc = int(profile["soc"])
+        except (KeyError, TypeError, ValueError) as err:
             # Refuse rather than let the library write its default over a
             # reserve we could not read.
             raise HomeAssistantError(
-                f"Cannot switch to {option}: the device did not report its "
-                f"{_MODE_SOC_KEYS[option]} reserve, and changing mode without "
-                "it would overwrite your reserve SOC with a default."
-            )
+                f"Cannot switch to {option}: the gateway did not report the reserve "
+                "of that mode, and changing mode without it would overwrite your "
+                "reserve SOC with a default."
+            ) from err
 
         # set_mode reads the gateway's TOU settings and carries the profile id,
         # oldIndex and Storm Hedge (stromEn) through, so nothing else changes.
