@@ -114,6 +114,21 @@ def test_a_value_out_of_range_is_not_sent(monkeypatch, entity_id, value):
     run(scenario())
 
 
+def test_a_reserve_below_the_gateways_own_minimum_is_not_sent(monkeypatch):
+    async def scenario():
+        site = Site()
+        for profile in site.modes["list"]:
+            profile |= {"minSoc": 5.0, "maxSoc": 100.0}
+        async with running(monkeypatch, "cloud", site=site) as (hass, _):
+            with pytest.raises(ServiceValidationError):
+                await call(hass, "number.set_value", TOU_RESERVE, value=4)
+            assert site.writes == []
+            await call(hass, "number.set_value", TOU_RESERVE, value=5)
+            assert state(hass, TOU_RESERVE) == "5.0"
+
+    run(scenario())
+
+
 # -- operating mode and reserves --------------------------------------------------
 
 

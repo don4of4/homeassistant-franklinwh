@@ -124,6 +124,45 @@ def test_a_reserve_without_the_editable_mark_gets_no_control(cloud_server):
 
 
 @pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        ({"minSoc": 5.0, "maxSoc": 100.0}, (5, 100)),
+        ({"minSoc": 10, "maxSoc": 90}, (10, 90)),
+        ({}, (0, 100)),
+        ({"minSoc": None, "maxSoc": None}, (0, 100)),
+        ({"minSoc": 5.0}, (0, 100)),
+        ({"minSoc": 0, "maxSoc": 0}, (0, 100)),
+        ({"minSoc": 5, "maxSoc": 1000}, (0, 100)),
+    ],
+)
+def test_the_range_is_what_the_gateway_allows(cloud_server, limits, expected):
+    """Without a usable range in the reply it is 0 to 100%."""
+    gateway = Gateway()
+    gateway.profiles[0] |= limits
+
+    async def act(reserves, _):
+        found = reserves()
+        ours, other = found["time_of_use"], found["self_consumption"]
+        assert (ours.native_min_value, ours.native_max_value) == expected
+        assert (other.native_min_value, other.native_max_value) == (0, 100)
+        assert ours.native_value == 35
+
+    with_entities(cloud_server, gateway, act)
+
+
+def test_a_range_that_changes_is_followed(cloud_server):
+    gateway = Gateway()
+
+    async def act(reserves, poll):
+        entity = reserves()["time_of_use"]
+        gateway.profiles[0] |= {"minSoc": 20, "maxSoc": 100}
+        await poll()
+        assert entity.native_min_value == 20
+
+    with_entities(cloud_server, gateway, act)
+
+
+@pytest.mark.parametrize(
     ("mode", "work_mode"), [("time_of_use", "1"), ("self_consumption", "2")]
 )
 def test_setting_a_reserve_sends_only_that_reserve(cloud_server, mode, work_mode):
