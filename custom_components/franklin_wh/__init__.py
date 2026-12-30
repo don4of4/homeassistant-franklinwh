@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from functools import partial
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import api as franklinwh
 
@@ -15,6 +15,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import ConfigType
+
+if TYPE_CHECKING:
+    from .local import LocalGateway
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -133,8 +136,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     else:
         platforms = PLATFORMS_CLOUD
     unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
-    if unloaded and conn_type != "modbus":
-        _drop_shared_client(hass, entry_gateway(entry))
+    if unloaded:
+        hass.data.get(DOMAIN, {}).pop(f"local_{entry_gateway(entry)}", None)
+        if conn_type != "modbus":
+            _drop_shared_client(hass, entry_gateway(entry))
     return unloaded
 
 
@@ -213,6 +218,21 @@ async def get_shared_client(
         hass.data[DOMAIN][key] = client
 
     return hass.data[DOMAIN][key]
+
+
+def get_local_gateway(hass: HomeAssistant, host: str, gateway: str) -> LocalGateway:
+    """Return the client for the aGate's local protocol, shared by the platforms.
+
+    Shared so that their requests come one after the other.
+    """
+    from . import local  # noqa: PLC0415
+    from .journal import get_journal  # noqa: PLC0415
+
+    clients = hass.data.setdefault(DOMAIN, {})
+    key = f"local_{gateway}"
+    if key not in clients:
+        clients[key] = local.LocalGateway(host, journal=get_journal(hass, gateway))
+    return clients[key]
 
 
 def _drop_shared_client(hass: HomeAssistant, gateway: str) -> None:

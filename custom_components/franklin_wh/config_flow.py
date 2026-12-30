@@ -144,8 +144,8 @@ class FranklinWHConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required("connection_type", default="both"): vol.In(
                         {
-                            "both": "Local + Cloud (live data and operating mode locally, the rest via the cloud)",
-                            "modbus": "Local only (live data, no controls or energy totals)",
+                            "both": "Local + Cloud (data and operating mode locally, the rest via the cloud)",
+                            "modbus": "Local only (live data and energy totals, no controls)",
                             "cloud": "Cloud only (everything via the cloud, no local access needed)",
                         }
                     ),

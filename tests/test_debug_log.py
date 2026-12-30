@@ -99,7 +99,7 @@ def test_scrub_hides_text_it_does_not_know_and_keeps_numbers():
                 "Sw1Name": "Well Pump", "Sw1Mode": 1, "Sw1TimeEn": [1, 0], "Sw1TimeSet": ["07:30"],
                 "fhpSn": [GATEWAY], "name": "Time of Use",
             }),
-            "email": "a.b@example.com", "nickname": "Lake House", "latitude": 47.6,
+            "email": "a.b@example.com", "nickname": "Lake House", "latitude": 47.6, "provinceId": 12,
             "phone": 2065550100, "currendId": 70189, "stromEn": 1, "p_load": 2.544,
         },
     }
@@ -111,7 +111,7 @@ def test_scrub_hides_text_it_does_not_know_and_keeps_numbers():
         "fhpSn": [hidden], "name": "Time of Use",
     }
     assert out["result"] | {"dataArea": None} == {
-        "dataArea": None, "email": hidden, "nickname": hidden, "latitude": hidden,
+        "dataArea": None, "email": hidden, "nickname": hidden, "latitude": hidden, "provinceId": hidden,
         "phone": hidden, "currendId": 70189, "stromEn": 1, "p_load": 2.544,
     }
 

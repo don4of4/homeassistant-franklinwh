@@ -20,7 +20,7 @@ HIDDEN = "<hidden>"
 
 # Numbers and strings under these keys identify a person, a place or a device.
 _PRIVATE_KEY = re.compile(
-    r"(?i:token|passw|account|mail|phone|mobile|address|zip|postc|latitude|longitude)"
+    r"(?i:token|passw|account|mail|phone|mobile|address|zip|postc|province|latitude|longitude)"
     r"|^(?i:lat|lng|lon|sn)$|(?:S[nN]|serialNo|SerialNo|equipNo|userId|gatewayId)$"
 )
 _MODE_NAMES = {"tou", "time of use", "self consumption", "emergency backup"}

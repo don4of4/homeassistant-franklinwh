@@ -170,6 +170,16 @@ def text(value, registers):
     return list(struct.unpack(f">{registers}H", value.encode().ljust(registers * 2, b"\0")))
 
 
+# A power-flow reply: the fields of a real one, with other numbers. Power in W.
+FLOW = {
+    "mode": 70189, "run_status": 2, "name": "TOU", "electricity_type": 1, "slaver_stat": 1,
+    "elecnet_state": 0, "p_uti": 5120, "p_sun": 0, "p_gen": 1500, "p_fhp": -3000, "p_load": 2120,
+    "kwh_uti_in": 59.3, "kwh_uti_out": 0.025, "kwh_sun": 12.5, "kwh_gen": 1.25,
+    "kwh_fhp_di": 22.6, "kwh_fhp_chg": 36.6, "kwh_load": 58.1, "soc": 71.5, "t_amb": 21,
+    "main_sw": [1, 0, 0], "pro_load": [0, 0, 0], "genStat": 2, "offgridreason": 0,
+}
+
+
 class Agate(FakeGate):
     """Modbus registers and the local protocol, on two localhost ports."""
 
@@ -177,6 +187,7 @@ class Agate(FakeGate):
         super().__init__(**options)
         self.modbus_down = False
         self.modbus_reads = []
+        self.power = FLOW | {}  # None: no answer
         self.registers = {
             0: list(struct.unpack(">2H", b"SunS")),
             4: text("FranklinWH", 16) + text("aGate X", 16) + [0] * 8
@@ -190,6 +201,12 @@ class Agate(FakeGate):
         ac[3], ac[8], ac[13], ac[14], ac[16], ac[33], ac[34] = 1, 0xFF38, 2401, 1203, 59980, 215, 312
         extended[2], extended[6], extended[7], extended[8] = 700, 2000, 3, 35
 
+    def _reply(self, frame):
+        replies = super()._reply(frame)
+        if frame.cmd_type == 1301:
+            return [(1302, self.power)] if self.power is not None else []
+        return replies
+
     async def _modbus(self, reader, writer):
         try:
             _, _, _, _, _, addr, count = struct.unpack(">HHHBBHH", await reader.readexactly(12))
@@ -202,30 +219,31 @@ class Agate(FakeGate):
                 return
             body = struct.pack(f">{count}H", *words[:count])
             writer.write(struct.pack(">HHHBBB", 1, 0, 3 + len(body), 1, 3, len(body)) + body)
+        except asyncio.IncompleteReadError:
+            pass  # hung up without asking
         finally:
             writer.close()
 
     @asynccontextmanager
     async def listen(self, monkeypatch):
         """Yield the entry data that leads to this aGate."""
-        from custom_components.franklin_wh import modbus, select
-        from custom_components.franklin_wh.local import LocalGateway
+        from custom_components.franklin_wh import local as local_module, modbus
 
         modbus_server = await asyncio.start_server(self._modbus, "127.0.0.1", 0)
         local_server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
         monkeypatch.setattr(modbus, "_LAST_RESOLVED", {})
         local_port = local_server.sockets[0].getsockname()[1]
 
-        class Nearby(LocalGateway):
+        class Nearby(local_module.LocalGateway):
             """The real client, on our port and without a pause before it confirms."""
 
-            def __init__(self, host):
-                super().__init__(host, local_port)
+            def __init__(self, host, **options):
+                super().__init__(host, local_port, **options)
 
             async def set_mode(self, mode):
                 await super().set_mode(mode, confirm_delay=0)
 
-        monkeypatch.setattr(select, "LocalGateway", Nearby)
+        monkeypatch.setattr(local_module, "LocalGateway", Nearby)
         try:
             yield {
                 "host": "127.0.0.1", "port": modbus_server.sockets[0].getsockname()[1],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 import logging
@@ -34,6 +35,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from . import describe_exception, entry_gateway, entry_prefix, on_device
 from .cloud import READ_ATTEMPTS, read_cloud
+from .local_energy import SENSOR_CLASSES as LOCAL_ENERGY_CLASSES, add_local_energy
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -46,9 +48,8 @@ from homeassistant.helpers.update_coordinator import (
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_UPDATE_INTERVAL = 30
 # Config-entry cloud polling. Deliberately slower than the YAML default of
-# 30s: the cloud API is rate limited, and in hybrid mode the only thing it
-# still serves is cumulative energy totals, which do not move fast enough
-# to justify the quota. Matches select.py/number.py.
+# 30s: the cloud API is rate limited, and in hybrid mode it only serves the
+# circuits and stands in for the aGate. Matches select.py/number.py.
 CLOUD_ENTRY_UPDATE_INTERVAL = 300
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
@@ -76,10 +77,19 @@ class StaleDataCache:
     def __init__(self) -> None:
         """Empty cache."""
         self.last_data: franklinwh.Stats | None = None
+        self._stored_at = 0.0
 
     def store(self, data: franklinwh.Stats) -> None:
         """Cache data fetch."""
         self.last_data = data
+        self._stored_at = time.monotonic()
+
+    def current(self, max_age: float) -> franklinwh.Stats | None:
+        """Return the data unless it is older than max_age seconds.
+
+        Yesterday's totals after midnight would be counted as today's energy.
+        """
+        return self.last_data if time.monotonic() - self._stored_at <= max_age else None
 
     def is_populated(self) -> bool:
         """Is cache populated?"""
@@ -118,9 +128,15 @@ class SteadyTotals:
     all restart in the same reply, and a midnight missed during an outage.
     """
 
-    def __init__(self) -> None:
-        """Start without a previous reading."""
+    def __init__(self, confirm_new_day: float = 0) -> None:
+        """Start without a previous reading.
+
+        `confirm_new_day` is for a source whose home use can drop by mistake: a
+        new day counts only after the lower use has lasted that many seconds.
+        """
         self._held: dict[str, tuple[float, float]] = {}
+        self._confirm_new_day = confirm_new_day
+        self._lower_since: float | None = None
 
     def apply(self, stats: franklinwh.Stats) -> franklinwh.Stats:
         """Return stats with brief drops replaced by the previous total."""
@@ -132,6 +148,11 @@ class SteadyTotals:
             and totals.home_use is not None
             and totals.home_use < 0.9 * previous_use[0]
         )
+        if not new_day:
+            self._lower_since = None
+        elif self._lower_since is None:
+            self._lower_since = now
+        new_day = new_day and now - self._lower_since >= self._confirm_new_day
         steady = {}
         for name in _DAILY_TOTALS:
             value = getattr(totals, name)
@@ -166,13 +187,11 @@ async def async_setup_entry(
     """Set up sensors from a config entry (UI flow).
 
     connection_type decides which sources contribute:
-      modbus - local Modbus sensors only (no cloud dependency)
+      modbus - Modbus for live telemetry, and today's energy totals over the
+               aGate's other local protocol (local_energy.py)
       cloud  - cloud API sensors only
-      both   - Modbus for live telemetry, plus the cloud-only sensors that
-               Modbus physically cannot provide. The Modbus register map
-               exposes instantaneous power/voltage/temperature/SOC only, so
-               every cumulative-energy series (the ones the Energy dashboard
-               is built on) has to come from the cloud API.
+      both   - as modbus, with the cloud's energy totals as the fallback, plus
+               the circuit and V2L sensors, which only the cloud has
     """
     conn_type = entry.data.get("connection_type", "cloud")
 
@@ -180,6 +199,8 @@ async def async_setup_entry(
         from .modbus import async_setup_entry as modbus_setup_entry  # noqa: PLC0415
 
         await modbus_setup_entry(hass, entry, async_add_entities)
+        if conn_type == "modbus":
+            await add_local_energy(hass, entry, async_add_entities)
 
     if conn_type in ("cloud", "both"):
         await _async_add_cloud_sensors(
@@ -201,6 +222,7 @@ async def async_setup_entry(
             # already have locally.
             skip_modbus_duplicates=(conn_type == "both"),
             config_entry=entry,
+            local_energy=(conn_type == "both"),
         )
 
 
@@ -247,8 +269,7 @@ async def async_setup_platform(
     )
 
 
-# Sensors backed by values Modbus does not expose. Every cumulative-energy
-# series lives here, which is why hybrid mode still needs the cloud.
+# Sensors backed by values Modbus does not expose.
 _CLOUD_ONLY_SENSOR_CLASSES = (
     "HomeUseSensor",
     "GridImportSensor",
@@ -328,6 +349,7 @@ async def _async_add_cloud_sensors(
     tolerate_stale_data: bool,
     skip_modbus_duplicates: bool,
     config_entry: ConfigEntry | None = None,
+    local_energy: bool = False,
 ) -> None:
     """Build the cloud client, coordinator and sensor entities.
 
@@ -360,9 +382,21 @@ async def _async_add_cloud_sensors(
 
     # Initial fetch (If we don't kick this off manually, we'll get unavailable
     # sensors until the first scheduled update).
-    await coordinator.async_refresh()
+    first_read = asyncio.ensure_future(coordinator.async_refresh())
 
     class_names = list(_CLOUD_ONLY_SENSOR_CLASSES)
+    if local_energy:
+        class_names = [name for name in class_names if name not in LOCAL_ENERGY_CLASSES]
+
+        async def cloud_stats() -> franklinwh.Stats | None:
+            await first_read
+            return cache.current(update_interval.total_seconds() + 60)
+
+        # Keeps the polling going, whichever sensors the user has disabled.
+        config_entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+        await add_local_energy(hass, config_entry, async_add_entities, cloud_stats)
+    await first_read
+
     if not skip_modbus_duplicates:
         class_names += list(_MODBUS_DUPLICATE_SENSOR_CLASSES)
 
