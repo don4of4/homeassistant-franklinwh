@@ -38,7 +38,7 @@ Cloud: the energy totals (grid import/export, home use, solar, battery charge/di
 
 Circuit 3 is the one FranklinWH wires for V2L, and the gateway reports it as the car switch, so `Switch 3 Load` / `Switch 3 Lifetime Use` carry the same values as `V2L Use` / `V2L Export`. `V2L Import` is only meaningful with a V2L-capable vehicle.
 
-**Smart circuits:** turning a circuit on or off takes up to about 30 seconds, because the switch waits until the gateway reports the new state. The gateway also acknowledges commands it then ignores; that is reported as an error. A time schedule active on the circuit is one possible reason. The integration never changes schedules. FranklinWH has two commands for switching circuits, depending on the smart-circuit module. The integration asks for the newer one first and uses the older one if the gateway does not answer; on those gateways the first readings after a start can take up to 10 seconds longer.
+**Smart circuits:** turning a circuit on or off takes up to about 30 seconds, because the switch waits until the gateway reports the new state. The gateway also acknowledges commands it then ignores; that is reported as an error. A time schedule active on the circuit is one possible reason. The integration never changes schedules. FranklinWH has two commands for switching circuits, depending on the smart-circuit module. The integration asks for the newer one first and uses the older one if the gateway does not answer or no circuit is set there; on those gateways the first readings after a start can take up to 10 seconds longer.
 
 **Export limit:** the highest value of the control (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
 

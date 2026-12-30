@@ -199,6 +199,34 @@ def test_an_unusable_answer_is_not_built_on(cloud_server, answer):
     assert gateway.reads == [387, 311]
 
 
+def blank_gateway():
+    """Without the newer module: 387 is answered, but with nothing set."""
+    gateway = NewerGateway(actions=(0, 0, 0))
+    gateway.block["merge"] = []
+    gateway.circuits |= {"Sw1Mode": 1}
+    return gateway
+
+
+def test_a_blank_answer_leaves_the_older_command_in_use(cloud_server):
+    gateway = blank_gateway()
+    assert read_states(cloud_server, gateway, 5) == [(True, False, False)] * 5
+    assert gateway.reads == [387, 311] * client_mod.CIRCUIT_PROBE_TRIES + [311, 311]
+
+
+def test_a_gateway_with_a_blank_answer_is_switched_with_the_older_command(cloud_server):
+    gateway = blank_gateway()
+    entity = attempt(cloud_server, gateway, circuit_switch(1), turn_on)
+    assert gateway.sent_newer == []
+    assert [area["Sw2Mode"] for area in gateway.sent] == [1]
+    assert entity.is_on is True
+
+
+def test_one_circuit_that_is_set_is_enough_for_the_newer_command(cloud_server):
+    gateway = NewerGateway(actions=(2, 0, 0))
+    assert read_states(cloud_server, gateway, 1) == [(True, None, None)]
+    assert gateway.reads == [387]
+
+
 def test_a_refused_login_is_not_taken_for_an_older_gateway(cloud_server):
     server = cloud_server(password="wrong")
 
