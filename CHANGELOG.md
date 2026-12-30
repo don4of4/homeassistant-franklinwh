@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The README listed reserve control, but there was no entity for it.
+
 ## 2026.12.3
 - Smart circuits: gateways that answer the newer circuit command (387), which the FranklinWH app uses for the newer smart-circuit module, are now read and switched with it. With the older command, one gateway stored and reported the change without switching the circuit, so the switch showed a state that was not real. Gateways that do not answer the newer command, or answer it without any circuit set, are switched as before. Confirmed by the reporter on that gateway. #6.
 - Daily energy totals no longer step back when the FranklinWH cloud briefly reports a lower value or 0. Home Assistant logged a "not strictly increasing" warning for small drops. For drops of more than 10% it counted the day's total again, mostly for grid export and battery charge. Statistics already recorded are not corrected.

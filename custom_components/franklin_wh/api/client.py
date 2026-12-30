@@ -1167,11 +1167,11 @@ class Client(HttpClientFactory):
         if not 0 <= soc <= 100:
             raise ValueError(f"Invalid soc {soc!r}; expected 0-100")
         url = self.url_base + "hes-gateway/terminal/tou/updateSocV2"
-        result = await self._post(
-            url, "", {"workMode": str(work_mode), "electricityType": "1", "soc": str(soc)}
+        _raise_unless_accepted(
+            await self._post(
+                url, "", {"workMode": str(work_mode), "electricityType": "1", "soc": str(soc)}
+            )
         )
-        if result.get("code") != 200:
-            raise InvalidDataException(f"set_mode_reserve failed: {result}")
 
     async def get_composite_info(self):
         """Get composite information about the FranklinWH gateway."""

@@ -1,7 +1,8 @@
-"""Number platform for FranklinWH grid export power limit."""
+"""Number platform for the FranklinWH grid export limit and the battery reserves."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -16,13 +17,14 @@ from homeassistant.const import (
     CONF_ID,
     CONF_PASSWORD,
     CONF_USERNAME,
+    PERCENTAGE,
     UnitOfPower,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from . import cloud, describe_exception, entry_gateway, entry_prefix
+from . import api as franklinwh, cloud, describe_exception, entry_gateway, entry_prefix
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -35,6 +37,8 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_UPDATE_INTERVAL = 300
 DEFAULT_MAX_EXPORT_KW = 10.0
+# Pauses before each look at whether a new reserve has been taken over.
+CONFIRM_DELAYS = (1, 2, 4, 8)  # seconds
 
 
 PLATFORM_SCHEMA = NUMBER_PLATFORM_SCHEMA.extend(
@@ -80,6 +84,22 @@ async def _write_export_limit(client, coordinator, limit_kw: float | None) -> No
         )
     async with coordinator.write("set the export limit"):
         await client.set_export_settings(settings.mode, limit_kw)
+
+
+async def _read_reserves(client) -> dict[str, float]:
+    """Return {operating mode: reserve SOC} for the reserves that can be changed.
+
+    The gateway marks those with editSocFlag; the one for Emergency Backup is
+    fixed. A reserve without the flag is left out rather than guessed at.
+    """
+    profiles = (await client.get_tou_settings())["profiles"]
+    return {
+        name: float(profile["soc"])
+        for work_mode, name in franklinwh.WORK_MODE_TO_NAME.items()
+        if (profile := profiles.get(work_mode))
+        and profile.get("editSocFlag")
+        and profile.get("soc") is not None
+    }
 
 
 async def async_setup_platform(
@@ -177,11 +197,42 @@ async def _async_add_numbers(
         update_interval=update_interval,
     )
 
-    await coordinator.async_refresh()
+    reserves = cloud.CloudCoordinator[dict[str, float]](
+        hass,
+        _LOGGER,
+        config_entry=config_entry,
+        name="franklinwh_reserves",
+        label="FranklinWH reserve settings",
+        read=lambda: cloud.read_cloud(lambda: _read_reserves(client)),
+        update_interval=update_interval,
+    )
+
+    # Side by side: one after the other could exceed the 60 seconds Home
+    # Assistant waits for a platform.
+    await asyncio.gather(coordinator.async_refresh(), reserves.async_refresh())
 
     async_add_entities(
         [ExportLimitNumber(coordinator, prefix, unique_id, client, max_export_kw)]
     )
+
+    added: set[str] = set()
+
+    @callback
+    def add_new_reserves() -> None:
+        new = [mode for mode in reserves.data or {} if mode not in added]
+        added.update(new)
+        if new:
+            async_add_entities(
+                [ModeReserveNumber(reserves, prefix, unique_id, client, mode) for mode in new]
+            )
+
+    # Also after later reads: the first one may fail, and a mode can be added
+    # in the FranklinWH app. The listener is what keeps the polling going until
+    # there is an entity.
+    stop = reserves.async_add_listener(add_new_reserves)
+    if config_entry is not None:
+        config_entry.async_on_unload(stop)
+    add_new_reserves()
 
 
 class ExportLimitNumber(
@@ -256,3 +307,79 @@ class ExportLimitNumber(
 
         await _write_export_limit(self._client, self.coordinator, limit_kw)
         await self.coordinator.async_refresh()
+
+
+class ModeReserveNumber(
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, float]]], NumberEntity
+):
+    """The battery reserve SOC of one operating mode.
+
+    Each mode keeps its own reserve. Changing one does not switch modes and
+    does not touch the others, whichever mode is active.
+    """
+
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.BOX
+
+    def __init__(
+        self,
+        coordinator: DataUpdateCoordinator[dict[str, float]],
+        prefix: str,
+        unique_id: str | None,
+        client,
+        mode: str,
+    ) -> None:
+        """Initializer."""
+        super().__init__(coordinator)
+        self._operating_mode = mode
+        self._work_mode = next(
+            number for number, name in franklinwh.WORK_MODE_TO_NAME.items() if name == mode
+        )
+        self._attr_name = f"{prefix} {mode.replace('_', ' ').title()} Reserve"
+        self._client = client
+        if unique_id:
+            self._attr_has_entity_name = True
+            self._attr_unique_id = f"{unique_id}_{mode}_reserve"
+
+    @property
+    def available(self) -> bool:
+        """Unavailable too when the gateway no longer offers this reserve."""
+        return (
+            self.coordinator.last_update_success
+            and self.coordinator.data is not None
+            and self._operating_mode in self.coordinator.data
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the mode's reserve in percent."""
+        return (self.coordinator.data or {}).get(self._operating_mode)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the mode's reserve; the gateway stays in its current mode."""
+        soc = round(value)
+        label = self._operating_mode.replace("_", " ")
+        async with self.coordinator.write(f"set the {label} reserve"):
+            await self._client.set_mode_reserve(self._work_mode, soc)
+            reserves = await self._async_read_back(label, soc)
+        self.coordinator.confirmed(reserves)
+
+    async def _async_read_back(self, label: str, soc: int) -> dict[str, float]:
+        """Return all reserves once ours is `soc`; raise if it never is."""
+        problem = ""
+        for delay in CONFIRM_DELAYS:
+            await asyncio.sleep(delay)
+            try:
+                reserves = await _read_reserves(self._client)
+            except Exception as err:  # noqa: BLE001 - any bad reply: ask again
+                problem = f"it could not be read back ({describe_exception(err)})"
+                continue
+            if reserves.get(self._operating_mode) == soc:
+                return reserves
+            problem = f"it still reads {reserves.get(self._operating_mode)}%"
+        raise HomeAssistantError(
+            f"FranklinWH accepted {soc}% as the {label} reserve, but {problem}."
+        )
