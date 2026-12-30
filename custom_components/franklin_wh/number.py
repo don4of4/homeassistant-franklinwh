@@ -90,7 +90,7 @@ async def _read_reserves(client) -> dict[str, float]:
     """Return {operating mode: reserve SOC} for the reserves that can be changed.
 
     The gateway marks those with editSocFlag; the one for Emergency Backup is
-    fixed. A reserve without the flag is left out rather than guessed at.
+    always 100%. A reserve without the flag is left out rather than guessed at.
     """
     profiles = (await client.get_tou_settings())["profiles"]
     return {

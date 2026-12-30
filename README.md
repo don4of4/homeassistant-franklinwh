@@ -42,7 +42,7 @@ Circuit 3 is the one FranklinWH wires for V2L, and the gateway reports it as the
 
 **Export limit:** the highest value of the control (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
 
-**Reserves:** `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve (0-100%) of that mode, whether or not it is active, and never switch the mode. A change is only reported as done once FranklinWH reports the new value, which can take up to about 15 seconds; if it never does, that is an error. Emergency Backup has no control because FranklinWH does not allow changing its reserve.
+**Reserves:** `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve (0-100%) of that mode, whether or not it is active, and never switch the mode. A change is only reported as done once FranklinWH reports the new value, which can take up to about 15 seconds; if it never does, that is an error. Emergency Backup has no control because it always holds a 100% reserve.
 
 **Two gateways on one account:** add each gateway as its own entry and give the second one a different entity name prefix in the cloud step. The login is shared across entries; a fresh login invalidates the previous token, so independent logins per gateway would loop on 401s.
 
