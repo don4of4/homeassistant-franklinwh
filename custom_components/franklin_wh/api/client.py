@@ -596,7 +596,7 @@ class TokenFetcher(HttpClientFactory):
         return js["result"]
 
 
-# openAction in command 387
+# openAction in command 387; 0 where a circuit was never set with it
 _CIRCUIT_ACTIONS = {1: False, 2: True}
 _MERGED_MISMATCH = (
     "Smart switches 1 and 2 are merged! Setting them to different values "
@@ -755,9 +755,11 @@ class Client(HttpClientFactory):
         The app switches the newer smart-circuit module with command 387. An
         answer to 311 does not show that 311 is the right one: in issue #6 the
         gateway stored and reported what was written there without switching the
-        circuit. So 311 is only used if 387 is not answered. With probe=False an
-        open question stays open, which saves waiting for an answer that may not
-        come.
+        circuit. Nor does any answer to 387: a gateway without the newer module
+        can send a blank one, in which no circuit was ever set. So 387 is used if
+        its answer has a circuit that is on or off, and 311 otherwise. With
+        probe=False an open question stays open, which saves waiting for an
+        answer that may not come.
         """
         if probe and self._newer_circuits is None:
             async with self._circuit_probe_lock:
@@ -778,12 +780,15 @@ class Client(HttpClientFactory):
         """Return the reply to command 387, or None if there is no usable one."""
         try:
             async with asyncio.timeout(CIRCUIT_PROBE_LIMIT):
-                return await self._circuit_block()
+                block = await self._circuit_block()
+            if not any(c.get("openAction") in _CIRCUIT_ACTIONS for c in block["smartSwitch"]):
+                raise InvalidDataException("no circuit was ever set with it")
+            return block
         except CREDENTIAL_ERRORS:
             raise
         except Exception as err:  # noqa: BLE001 - whatever it is, 311 is next
             logging.getLogger(__name__).debug(
-                "No answer to the newer smart-circuit command: %s: %s", type(err).__name__, err
+                "No usable answer to the newer smart-circuit command: %s: %s", type(err).__name__, err
             )
             return None
 
