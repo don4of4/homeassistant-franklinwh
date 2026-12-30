@@ -1,85 +1,183 @@
-# FranklinWH for Home Assistant
+<p align="center">
+  <img src=".github/franklinwh.png" alt="FranklinWH" width="420">
+</p>
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-blue.svg?style=for-the-badge)](https://github.com/hacs/integration)
+<h1 align="center">FranklinWH for Home Assistant</h1>
 
-Monitoring and control for FranklinWH home batteries: local Modbus TCP for telemetry, the cloud API for control. Unofficial; not affiliated with FranklinWH.
+<p align="center">
+  <a href="https://github.com/don4of4/homeassistant-franklinwh/releases/latest"><img src="https://img.shields.io/github/v/release/don4of4/homeassistant-franklinwh?label=release" alt="Latest release"></a>
+  <a href="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/tests.yaml"><img src="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/tests.yaml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/hassfest.yaml"><img src="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/hassfest.yaml/badge.svg?branch=main" alt="Hassfest"></a>
+  <a href="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/validate.yaml"><img src="https://github.com/don4of4/homeassistant-franklinwh/actions/workflows/validate.yaml/badge.svg?branch=main" alt="HACS validation"></a>
+  <img src="https://img.shields.io/badge/Home%20Assistant-2026.2.2%2B-41BDF5" alt="Home Assistant 2026.2.2 or newer">
+  <a href="#credits-and-license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="License: MIT and Apache 2.0"></a>
+</p>
 
-This is the maintained continuation of [richo/homeassistant-franklinwh](https://github.com/richo/homeassistant-franklinwh), with the [cloud client](custom_components/franklin_wh/api/) vendored from [richo/franklinwh-python](https://github.com/richo/franklinwh-python). Both use the same `franklin_wh` domain, so **uninstall the richo version before installing this one** — entity IDs and history carry over.
+Monitor and control a FranklinWH home battery from Home Assistant. Live readings come from the aGate over your own network, energy totals and controls from the FranklinWH cloud. Use either one, or both.
 
-## Install
+- **Live power and battery level** every 30 seconds, without internet access
+- **Energy dashboard** totals for grid, solar, battery and home
+- **Controls** for operating mode, battery reserve, export mode, export limit and smart circuits
+- **Local mode changes** that keep working when the FranklinWH cloud is down
+- **Confirmed changes:** local mode changes, reserves and smart circuits are read back, and a change that did not take effect is an error
 
-Requires Home Assistant 2026.2.2 or newer.
+This is an unofficial project, not affiliated with or supported by FranklinWH.
 
-Add `https://github.com/don4of4/homeassistant-franklinwh` as a custom repository of type Integration, in the Marketplace (Home Assistant 2026.11 and newer) or in HACS (older versions). Install it, restart Home Assistant, then go to Settings → Devices & Services → Add Integration → FranklinWH.
+[Installation](#installation) · [Connection types](#connection-types) · [Entities](#entities) · [Controls](#controls) · [Energy dashboard](#energy-dashboard) · [Example](#example-reserve-from-the-solar-forecast) · [Troubleshooting](#troubleshooting) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-After an update, restart Home Assistant as well. The new version is not active before that.
+## Installation
 
-**Updating from 2026.8.0 or earlier:** the repository layout changed. If HACS or the Marketplace reports "no manifest.json found", open the integration there → ⋮ → **Update information**, then update again.
+You need Home Assistant 2026.2.2 or newer.
+
+1. Open the Marketplace (Home Assistant 2026.11 and newer) or HACS (older versions).
+2. Add `https://github.com/don4of4/homeassistant-franklinwh` as a custom repository of type **Integration**, and install **FranklinWH**.
+3. Restart Home Assistant.
+4. Go to **Settings → Devices & Services → Add Integration** and choose **FranklinWH**.
+
+After every update, restart Home Assistant again. The new version is not active before that. The [changelog](CHANGELOG.md) says what changed and whether you need to do anything.
+
+> [!IMPORTANT]
+> **Coming from richo/homeassistant-franklinwh?** Uninstall it before you install this one. Both use the `franklin_wh` domain. Your entity IDs and history carry over.
+
+<details>
+<summary>Updating from 2026.8.0 or earlier</summary>
+
+The repository layout changed. If HACS or the Marketplace reports "no manifest.json found", open the integration there → ⋮ → **Update information**, then update again.
+
+</details>
 
 ## Connection types
 
 | | Local (Modbus) | Cloud | Local + Cloud |
 |---|---|---|---|
-| Live telemetry | 30 s, ~60 ms latency, no internet needed | 5 min, rate limited | Modbus |
-| Energy totals (Energy dashboard) | — | yes | Cloud |
-| Operating mode control | — | yes | **Local**, cloud fallback |
-| Export / reserve control | — | yes | Cloud |
-| Needs | aGate IP, Modbus enabled | account + gateway ID | both |
+| Live readings | every 30 s, no internet needed | every 5 min | local |
+| Energy totals | no | yes | cloud |
+| Operating mode | read only | read and change | read and change **locally**, cloud as fallback |
+| Reserve, export and smart circuits | no | yes | cloud |
+| You need | the aGate's IP address | FranklinWH account and gateway ID | both |
 
-**Modbus:** in the FranklinWH app enable the **SPAN panel** toggle — it turns on the Modbus TCP listener on port 502; no SPAN hardware needed. If the toggle isn't offered on your firmware, use Cloud.
+**Local + Cloud** gives you everything.
 
-**Gateway ID:** FranklinWH app → Settings → Device Info → SN.
+- **Local access:** in the FranklinWH app, switch on the **SPAN panel** toggle. It opens the Modbus port (TCP 502) on the aGate; you do not need a SPAN panel. If your firmware does not offer the toggle, use Cloud.
+- **Gateway ID:** in the FranklinWH app under Settings → Device Info → SN.
+- **Two gateways on one account:** add each one as its own entry, and give the second a different entity name prefix in the cloud step. They share one login, because every new FranklinWH login ends the one before.
 
 ## Entities
 
-Local (Modbus): battery SOC, grid / home / battery / solar power, grid voltage and frequency, ambient and cabinet temperature, grid status, operating mode, reserve SOC, battery DC voltage.
+| Group | Entities | Local | Cloud | Local + Cloud |
+|---|---|:---:|:---:|:---:|
+| Live power | grid, home, battery, solar | ✓ | ✓ | ✓ |
+| Battery level and grid status | state of charge, grid status | ✓ | ✓ | ✓ |
+| Electrical details | grid voltage and frequency, battery DC voltage, ambient and cabinet temperature | ✓ | | ✓ |
+| Active mode and reserve | operating mode, reserve in force | ✓ | | ✓ |
+| Energy totals | grid import and export, solar, battery charge and discharge, home use | | ✓ | ✓ |
+| Circuits, V2L and generator | power and lifetime energy per circuit and for V2L, generator power | | ✓ | ✓ |
+| [Controls](#controls) | operating mode, reserves, export mode, export limit, smart circuits | | ✓ | ✓ |
 
-Cloud: the energy totals (grid import/export, home use, solar, battery charge/discharge, switch and V2L totals), generator and switch power, plus the controls — operating mode, export mode, export limit, a reserve per operating mode, and a switch per smart circuit (named as in the app). In Local + Cloud, the live power sensors come from Modbus only.
+Grid power is positive while importing. Battery power is positive while discharging.
 
-Circuit 3 is the one FranklinWH wires for V2L, and the gateway reports it as the car switch, so `Switch 3 Load` / `Switch 3 Lifetime Use` carry the same values as `V2L Use` / `V2L Export`. `V2L Import` is only meaningful with a V2L-capable vehicle.
+<details>
+<summary>Details on V2L and very large systems</summary>
 
-**Smart circuits:** turning a circuit on or off takes up to about 30 seconds, because the switch waits until the gateway reports the new state. The gateway also acknowledges commands it then ignores; that is reported as an error. A time schedule active on the circuit is one possible reason. The integration never changes schedules. FranklinWH has two commands for switching circuits, depending on the smart-circuit module. The integration asks for the newer one first and uses the older one if the gateway does not answer or no circuit is set there; on those gateways the first readings after a start can take up to 10 seconds longer.
+- Circuit 3 is the one FranklinWH wires for V2L, and the gateway reports it as the car switch. `Switch 3 Load` and `Switch 3 Lifetime Use` therefore carry the same values as `V2L Use` and `V2L Export`. `V2L Import` only means something with a V2L-capable vehicle.
+- The aGate reports grid and battery power as signed 16-bit numbers, so anything above 32.767 kW wraps around. The integration corrects that from the energy balance.
 
-**Export limit:** the highest value of the control (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
+</details>
 
-**Reserves:** `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve (0-100%) of that mode, whether or not it is active, and never switch the mode. A change is only reported as done once FranklinWH reports the new value, which can take up to about 15 seconds; if it never does, that is an error. Emergency Backup has no control because it always holds a 100% reserve.
+## Controls
 
-**Two gateways on one account:** add each gateway as its own entry and give the second one a different entity name prefix in the cloud step. The login is shared across entries; a fresh login invalidates the previous token, so independent logins per gateway would loop on 401s.
+A control that fails raises an error with the reason, which stops an automation at that step. Add `continue_on_error: true` to the action if the rest should still run.
 
-Grid and battery power are signed 16-bit registers on the aGate, so anything above 32.767 kW wraps; the integration resolves that against the energy balance.
+### Operating mode
 
-## Local mode control
+`time_of_use`, `self_consumption` or `emergency_backup`. Changing it keeps the reserve you set for each mode. In Local + Cloud, `available_modes` lists the modes your aGate has, and choosing another one fails without writing anything.
 
-In **Local + Cloud**, the operating mode is read and changed directly on the aGate, over the same LAN connection the FranklinWH app uses in Direct Connection mode (TCP port 9000). The cloud is only the fallback, so mode changes keep working when the FranklinWH login is down.
+In **Local + Cloud**, the mode is changed on the aGate itself (TCP port 9000), over the same connection the FranklinWH app uses in Direct Connection mode. The change counts as done once the aGate reports the new mode. The `mode_source` attribute says whether the mode was read locally or from the cloud.
 
-- A mode change selects the aGate's own programme for that mode, so each mode keeps the reserve you set in the app.
-- It is only reported as done once a fresh read from the aGate shows the new mode. The `Operating Mode` entity's `mode_source` attribute says `local` or `cloud`.
-- `available_modes` lists the modes your aGate actually has. Choosing one it lacks fails with an explanation instead of writing anything.
-- Export mode, export limit and reserve changes have no local path and still use the cloud.
+> [!NOTE]
+> The aGate has no authentication on this port, with or without this integration: any device on your network that can reach it can change the mode. Keep that in mind when you choose a network for the aGate.
 
-This port has no authentication on the aGate: anything on your LAN that can reach it can do the same. That is how the hardware ships, and worth knowing when you decide which network the aGate lives on.
+### Battery reserve
+
+`Time Of Use Reserve` and `Self Consumption Reserve` set the reserve of that mode from 0 to 100%, whether or not the mode is active. They never switch the mode. You get one for each of these modes that your gateway has.
+
+A change counts as done once FranklinWH reports the new value, which can take about 15 seconds. Emergency Backup has no control because it always holds a 100% reserve.
+
+### Export
+
+- **Export mode:** `solar_only`, `solar_and_apower` or `no_export`.
+- **Export limit:** the highest value (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
+
+### Smart circuits
+
+One switch per circuit, named as in the FranklinWH app. Switching takes up to about 30 seconds, because the switch waits until the gateway reports the new state. The gateway sometimes accepts a command and then ignores it; you get an error when that happens. One possible reason is a time schedule on the circuit. The integration never changes schedules.
+
+<details>
+<summary>Two generations of smart-circuit modules</summary>
+
+FranklinWH has two commands for switching circuits, depending on the module. The integration asks for the newer one first, and uses the older one if the gateway does not answer or no circuit is set there. On those gateways the first readings after a start can take up to 10 seconds longer.
+
+</details>
+
+## Energy dashboard
+
+Needs Cloud or Local + Cloud. Go to **Settings → Dashboards → Energy** and choose:
+
+| Energy dashboard | Entity |
+|---|---|
+| Grid consumption | `Grid Import` |
+| Return to grid | `Grid Export` |
+| Solar production | `Solar Energy` |
+| Battery: energy going in | `Battery Charge` |
+| Battery: energy coming out | `Battery Discharge` |
+
+## Example: reserve from the solar forecast
+
+Every evening, keep more in the battery if tomorrow looks cloudy. Replace the forecast sensor and the numbers with your own.
+
+```yaml
+alias: Battery reserve from the solar forecast
+triggers:
+  - trigger: time
+    at: "20:00:00"
+conditions:
+  - condition: template
+    value_template: "{{ has_value('sensor.energy_production_tomorrow') }}"
+actions:
+  - action: number.set_value
+    target:
+      entity_id: number.franklinwh_time_of_use_reserve
+    data:
+      value: "{{ 60 if states('sensor.energy_production_tomorrow') | float < 15 else 25 }}"
+```
 
 ## Troubleshooting
 
-- **Modbus can't connect** — check the IP and the SPAN toggle.
-- **Cloud: mode shows unknown** — please open an issue with the `franklin_wh` log lines; your firmware may report profile IDs we haven't seen.
-- **Code 181 (operation without permission)** — FranklinWH refused a read, usually the one for the smart circuits. The circuit and V2L sensors then keep their last value, or show unknown if there is none yet; the other sensors keep updating.
-- **Password changed** — Home Assistant asks for the new one under Settings → Devices & Services. A refused password is not sent again until you enter one or reload the integration, because the account locks after three wrong attempts. With YAML setups, correct the password and restart.
-- **Cloud slow or down** — reads are retried for up to 45 seconds. Controls keep their last value through three failed polls (15 minutes), then become unavailable.
-- Logs: Settings → System → Logs, filter `franklin_wh`. For more detail, use **Enable debug logging** on the integration page. Those logs leave out the login token, gateway ID, serial numbers and names.
+| Problem | What to do |
+|---|---|
+| The local connection fails | Check the aGate's IP address and the SPAN panel toggle in the FranklinWH app. |
+| Home Assistant asks for the password again | FranklinWH refused the stored one, for example after you changed it. It is not sent again until you enter a new one or reload the integration, because the account locks after three wrong attempts. With YAML, correct it and restart. |
+| Cloud values stop updating | Reads are retried for up to 45 seconds. Controls keep their last value through three failed polls (15 minutes), then become unavailable. |
+| Code 181 (operation without permission) | FranklinWH refused a read, usually the one for the smart circuits. Circuit and V2L sensors keep their last value; the others keep updating. |
+| The operating mode is unknown with Cloud | Please [open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose) with the `franklin_wh` log lines. Your firmware may use profile IDs we have not seen. |
 
-## Development
+**Logs:** Settings → System → Logs, filter `franklin_wh`. For more detail, use **Enable debug logging** on the integration page. Those logs leave out the login token, gateway ID, serial numbers and names.
 
-Tests run in a throwaway container built from the Home Assistant image plus pytest. A running Home Assistant is never touched:
+## Help and contributing
 
-```sh
-tools/run-tests.sh            # FWH_IMAGE=<image> to pick a version, DOCKER="sudo docker" if you need sudo
-```
+Found a bug, or missing something? [Open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose). Reports from other gateways and firmware versions are especially useful.
 
-By default it uses the image your Home Assistant container runs, or the current stable release if there is none. CI runs the same suite on the current release and on the oldest supported one.
-
-The client under `api/` is synced by diffing against the upstream commit noted in its `__init__.py`. Nothing in this integration calls the installer-only `/manage/` endpoints; please keep it that way — probing them got an account disassociated from its device.
+Pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the tests and which FranklinWH endpoints are off limits. Every change is tested on the current Home Assistant release and on the oldest supported one.
 
 ## Credits and license
 
-Original integration and client library by [@richo](https://github.com/richo); Modbus register map validated against [mtnears/FranklinWH-Automation](https://github.com/mtnears/FranklinWH-Automation), whose v4.7 also showed local mode switching with read-back confirmation; local protocol reverse-engineered by [@david2069](https://github.com/david2069/franklinwh-local), smart-circuit command notes from his [franklinwh-cloud](https://github.com/david2069/franklinwh-cloud); the newer smart-circuit command captured by [@jkt628](https://github.com/jkt628/franklinwh-python); seed formula by [@voidstarr](https://github.com/voidstarr/franklinwh_local); TOU profile work by [@cd34](https://github.com/cd34) and [@npdsomerhayes](https://github.com/npdsomerhayes). This software is distributed under the terms of both the [MIT license](LICENSE-MIT) and the [Apache License (Version 2.0)](LICENSE-APACHE); the vendored client is MIT.
+This is the maintained continuation of [richo/homeassistant-franklinwh](https://github.com/richo/homeassistant-franklinwh), with the [cloud client](custom_components/franklin_wh/api/) taken over from [richo/franklinwh-python](https://github.com/richo/franklinwh-python). It builds on the work of:
+
+- [@richo](https://github.com/richo): the original integration and client library
+- [mtnears/FranklinWH-Automation](https://github.com/mtnears/FranklinWH-Automation): the Modbus register map was checked against it, and its v4.7 also showed local mode switching with read-back
+- [@david2069](https://github.com/david2069): the [local protocol](https://github.com/david2069/franklinwh-local) and [smart-circuit command notes](https://github.com/david2069/franklinwh-cloud)
+- [@jkt628](https://github.com/jkt628/franklinwh-python): the newer smart-circuit command
+- [@voidstarr](https://github.com/voidstarr/franklinwh_local): the seed formula of the local protocol
+- [@cd34](https://github.com/cd34) and [@npdsomerhayes](https://github.com/npdsomerhayes): time-of-use profiles
+
+Distributed under the terms of both the [MIT license](LICENSE-MIT) and the [Apache License 2.0](LICENSE-APACHE). The cloud client is MIT.
