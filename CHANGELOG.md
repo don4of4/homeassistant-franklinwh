@@ -2,6 +2,13 @@
 
 ## Unreleased
 - New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The README listed reserve control, but there was no entity for it.
+- An export limit of 0 kW stays when you change the export mode. Switching to `solar_and_apower` used to remove the limit.
+- Setting an export limit while the export mode is `no_export` is now an error that says what to do. FranklinWH keeps no limit in that mode, so the value was lost without a message. An automation that sets both has to set the mode first.
+- Export mode and limit changed at the same moment both take effect. One used to undo the other. The same goes for several smart circuits on Home Assistant 2026.2.2.
+- New sensor `Generator Energy`. It was in the code but never added.
+- Local sensors show unknown when the aGate has no value. They showed numbers such as 6553.5%, and `Grid Status` showed Disconnected. An operating mode this integration does not know is unknown and logged once, instead of an error at every read.
+- Setup accepts an aGate that sends its answer in several pieces, and passwords with letters outside a to z.
+- YAML setups with local Modbus and no `prefix` are named `FranklinWH ...` instead of `False ...`. If you have no `id` there either, their entity IDs change with it.
 
 ## 2026.12.3
 - Smart circuits: gateways that answer the newer circuit command (387), which the FranklinWH app uses for the newer smart-circuit module, are now read and switched with it. With the older command, one gateway stored and reported the change without switching the circuit, so the switch showed a state that was not real. Gateways that do not answer the newer command, or answer it without any circuit set, are switched as before. Confirmed by the reporter on that gateway. #6.

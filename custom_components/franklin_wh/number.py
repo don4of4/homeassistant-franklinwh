@@ -69,21 +69,30 @@ async def _read_export_settings(client) -> tuple[str | None, float | None]:
 
 async def _write_export_limit(client, coordinator, limit_kw: float | None) -> None:
     """Write the grid export power limit, preserving the current export mode."""
-    try:
-        settings = await cloud.read_cloud(client.get_export_settings)
-    except Exception as err:
-        raise HomeAssistantError(
-            "Cannot set the export limit: the current export mode could not be "
-            f"read ({describe_exception(err)}), and it has to be sent along."
-        ) from err
-    if settings.mode is None:
-        raise HomeAssistantError(
-            "Cannot set the export limit: the gateway reports an export mode this "
-            "integration does not know, and it has to be sent along. Choose an "
-            "export mode first."
-        )
-    async with coordinator.write("set the export limit"):
-        await client.set_export_settings(settings.mode, limit_kw)
+    async with cloud.one_at_a_time(client, "export"):
+        try:
+            settings = await cloud.read_cloud(client.get_export_settings)
+        except Exception as err:
+            raise HomeAssistantError(
+                "Cannot set the export limit: the current export mode could not be "
+                f"read ({describe_exception(err)}), and it has to be sent along."
+            ) from err
+        if settings.mode is None:
+            raise HomeAssistantError(
+                "Cannot set the export limit: the gateway reports an export mode this "
+                "integration does not know, and it has to be sent along. Choose an "
+                "export mode first."
+            )
+        if settings.mode.name == "NO_EXPORT":
+            if limit_kw == 0:
+                return  # what this mode already does
+            # The gateway keeps no limit in this mode, so it would be lost.
+            raise HomeAssistantError(
+                "Cannot set the export limit while the export mode is no_export. "
+                "Choose another export mode first, then set the limit."
+            )
+        async with coordinator.write("set the export limit"):
+            await client.set_export_settings(settings.mode, limit_kw)
 
 
 async def _read_reserves(client) -> dict[str, float]:

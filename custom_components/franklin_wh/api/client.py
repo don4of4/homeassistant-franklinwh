@@ -574,7 +574,7 @@ class TokenFetcher(HttpClientFactory):
         )
         form = {
             "account": self.username,
-            "password": hashlib.md5(bytes(self.password, "ascii")).hexdigest(),
+            "password": hashlib.md5(self.password.encode()).hexdigest(),
             "lang": "en_US",
             "type": 1,
         }

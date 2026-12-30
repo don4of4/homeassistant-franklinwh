@@ -40,8 +40,8 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_UPDATE_INTERVAL = 300
 CIRCUIT_COUNT = 3
 
-# One circuit at a time. A change sends the settings of all circuits back, so a
-# second one must not start from settings read before the first was stored.
+# One circuit at a time, see cloud.one_at_a_time(). Older Home Assistant versions
+# do not apply this to every way of calling an action, hence the lock as well.
 PARALLEL_UPDATES = 1
 
 # Waits between the reads that check a change. The relay takes 3 to 5 seconds
@@ -211,10 +211,11 @@ class SmartCircuitSwitch(
         desired: list[bool | None] = [None] * CIRCUIT_COUNT
         for i in self._indices:
             desired[i] = value
-        async with self.coordinator.write(f"turn {'on' if value else 'off'} the circuit"):
-            await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
-            state = await self._async_read_back(value)
-        self.coordinator.confirmed(state)
+        async with cloud.one_at_a_time(self._client, "circuits"):
+            async with self.coordinator.write(f"turn {'on' if value else 'off'} the circuit"):
+                await self._client.set_smart_switch_state(franklinwh.SwitchState(desired))
+                state = await self._async_read_back(value)
+            self.coordinator.confirmed(state)
 
     async def _async_read_back(self, value: bool) -> franklinwh.SwitchState:
         """Return the circuit states once ours is `value`; raise if it never is.

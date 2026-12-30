@@ -77,6 +77,17 @@ async def read_cloud[T](
     raise last
 
 
+def one_at_a_time(client: Any, settings: str) -> asyncio.Lock:
+    """Return the lock for changes to one group of settings on a gateway.
+
+    For settings that FranklinWH only takes as a whole block: a change reads the
+    block, edits it and sends it back, so a second one must not start from a
+    block read before the first was stored. Home Assistant does not prevent
+    that, because two entities can share a block.
+    """
+    return client.__dict__.setdefault("_change_locks", {}).setdefault(settings, asyncio.Lock())
+
+
 @asynccontextmanager
 async def _readable_errors(action: str) -> AsyncIterator[None]:
     """Turn any failure of a write into an error a user can read."""

@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Awaitable, Mapping
 import json
 import logging
-import struct
 from typing import Any
 
 import httpx
@@ -17,11 +16,9 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNA
 
 from . import DOMAIN, api as franklinwh, describe_exception, entry_gateway
 from .cloud import TIME_LIMIT
+from .modbus import DEFAULT_PORT, MODBUS_RETRY_WINDOW, ModbusReadError, _read_block
 
 _LOGGER = logging.getLogger(__name__)
-
-DEFAULT_PORT = 502
-MODBUS_TIMEOUT = 5.0
 
 
 async def _test_modbus(host: str, port: int) -> dict[str, str] | None:
@@ -29,66 +26,31 @@ async def _test_modbus(host: str, port: int) -> dict[str, str] | None:
 
     Returns dict with gateway serial and model, or None on failure.
     """
+    retry_until = asyncio.get_running_loop().time() + MODBUS_RETRY_WINDOW
     try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=MODBUS_TIMEOUT
-        )
-    except (OSError, asyncio.TimeoutError):
+        if await _read_block(host, port, 0, 2, retry_until) != b"SunS":  # SunSpec marker
+            return None
+        # Model 1, the common model, has the identity of the device.
+        raw = await _read_block(host, port, 4, 66, retry_until)
+    except ModbusReadError:
+        return None
+    if len(raw) < 132:
         return None
 
-    try:
-        # Read SunSpec 'SunS' marker at addr 0
-        request = struct.pack(">HHHBBHH", 1, 0, 6, 1, 3, 0, 2)
-        writer.write(request)
-        await writer.drain()
-        response = await asyncio.wait_for(reader.read(256), timeout=MODBUS_TIMEOUT)
-        if len(response) < 13 or response[7] != 3:
-            return None
-        marker = response[9:13]
-        if marker != b"SunS":
-            return None
-
-        writer.close()
-        await writer.wait_closed()
-
-        # Read Common Model (Model 1) for device identity
-        reader2, writer2 = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=MODBUS_TIMEOUT
+    def read_str(offset: int, length: int) -> str:
+        return (
+            raw[offset * 2 : (offset + length) * 2]
+            .decode("ascii", errors="replace")
+            .strip()
+            .strip("\x00")
         )
-        # Model 1 starts at addr 4, read 66 registers (full common model)
-        request = struct.pack(">HHHBBHH", 2, 0, 6, 1, 3, 4, 66)
-        writer2.write(request)
-        await writer2.drain()
-        response = await asyncio.wait_for(reader2.read(2048), timeout=MODBUS_TIMEOUT)
-        writer2.close()
-        await writer2.wait_closed()
 
-        if len(response) < 9 + 132 or response[7] != 3:
-            return None
-
-        raw = response[9:]
-
-        def read_str(offset: int, length: int) -> str:
-            return (
-                raw[offset * 2 : (offset + length) * 2]
-                .decode("ascii", errors="replace")
-                .strip()
-                .strip("\x00")
-            )
-
-        manufacturer = read_str(0, 16)
-        model = read_str(16, 16)
-        version = read_str(40, 8)
-        serial = read_str(48, 16)
-
-        return {
-            "manufacturer": manufacturer,
-            "model": model,
-            "version": version,
-            "serial": serial,
-        }
-    except (OSError, asyncio.TimeoutError):
-        return None
+    return {
+        "manufacturer": read_str(0, 16),
+        "model": read_str(16, 16),
+        "version": read_str(40, 8),
+        "serial": read_str(48, 16),
+    }
 
 
 async def _cloud_error(attempt: Awaitable[Any]) -> tuple[str, str] | None:

@@ -71,7 +71,7 @@ The repository layout changed. If HACS or the Marketplace reports "no manifest.j
 | Electrical details | grid voltage and frequency, battery DC voltage, ambient and cabinet temperature | ✓ | | ✓ |
 | Active mode and reserve | operating mode, reserve in force | ✓ | | ✓ |
 | Energy totals | grid import and export, solar, battery charge and discharge, home use | | ✓ | ✓ |
-| Circuits, V2L and generator | power and lifetime energy per circuit and for V2L, generator power | | ✓ | ✓ |
+| Circuits, V2L and generator | power and lifetime energy per circuit and for V2L, generator power and energy | | ✓ | ✓ |
 | [Controls](#controls) | operating mode, reserves, export mode, export limit, smart circuits | | ✓ | ✓ |
 
 Grid power is positive while importing. Battery power is positive while discharging.
@@ -106,7 +106,7 @@ A change counts as done once FranklinWH reports the new value, which can take ab
 ### Export
 
 - **Export mode:** `solar_only`, `solar_and_apower` or `no_export`.
-- **Export limit:** the highest value (10 kW) means no limit, so 9.9 kW is the highest limit you can set. YAML setups can raise the maximum with `max_export_kw`.
+- **Export limit:** the highest value (10 kW) means no limit, so 9.9 kW is the highest limit you can set. It cannot be set in `no_export`, because FranklinWH keeps no limit in that mode: change the export mode first. YAML setups can raise the maximum with `max_export_kw`.
 
 ### Smart circuits
 
