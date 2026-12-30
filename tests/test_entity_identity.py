@@ -31,7 +31,7 @@ _modbus_operating_mode_(local)  | sensor.franklinwh_operating_mode_local | Frank
 _modbus_reserve_soc_(local)     | sensor.franklinwh_reserve_soc_local    | FranklinWH Reserve SOC (Local)    | %   | measurement
 _modbus_battery_dc_voltage      | sensor.franklinwh_battery_dc_voltage   | FranklinWH Battery DC Voltage     | V   | measurement
 """
-CLOUD_ENERGY = """
+DAILY_ENERGY = """
 _home_use              | sensor.franklinwh_home_use              | FranklinWH Home Use              | kWh | total_increasing
 _grid_import           | sensor.franklinwh_grid_import           | FranklinWH Grid Import           | kWh | total_increasing
 _grid_export           | sensor.franklinwh_grid_export           | FranklinWH Grid Export           | kWh | total_increasing
@@ -40,6 +40,8 @@ _battery_charge        | sensor.franklinwh_battery_charge        | FranklinWH Ba
 _battery_discharge     | sensor.franklinwh_battery_discharge     | FranklinWH Battery Discharge     | kWh | total_increasing
 _generator_use         | sensor.franklinwh_generator_use         | FranklinWH Generator Use         | kW  | measurement
 _generator_energy      | sensor.franklinwh_generator_energy      | FranklinWH Generator Energy      | kWh | total_increasing
+"""
+CLOUD_ENERGY = DAILY_ENERGY + """\
 _switch_1_load         | sensor.franklinwh_switch_1_load         | FranklinWH Switch 1 Load         | W   | measurement
 _switch_1_lifetime_use | sensor.franklinwh_switch_1_lifetime_use | FranklinWH Switch 1 Lifetime Use | Wh  | total_increasing
 _switch_2_load         | sensor.franklinwh_switch_2_load         | FranklinWH Switch 2 Load         | W   | measurement
@@ -98,7 +100,7 @@ def found(hass):
 @pytest.mark.parametrize(
     ("kind", "expected"),
     [
-        ("modbus", table(SERIAL, LOCAL)),
+        ("modbus", table(SERIAL, LOCAL, DAILY_ENERGY)),
         ("cloud", table(GATEWAY, CLOUD_ENERGY, CLOUD_POWER, CONTROLS)),
         # No cloud copies of what Modbus reads: they would share its names.
         ("both", table(SERIAL, LOCAL, CLOUD_ENERGY, CONTROLS)),

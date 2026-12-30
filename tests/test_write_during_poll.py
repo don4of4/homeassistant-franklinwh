@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.franklin_wh import DOMAIN, api
+from custom_components.franklin_wh import local as local_mod
 from custom_components.franklin_wh import number as number_mod
 from custom_components.franklin_wh import select as select_mod
 from custom_components.franklin_wh import switch as switch_mod
@@ -110,7 +111,7 @@ async def build(monkeypatch, kind):
     hass.data[DOMAIN] = {"client_GW123": gateway}
     added = []
     if kind in ("local mode", "mode", "export"):
-        monkeypatch.setattr(select_mod, "LocalGateway", lambda host: Local(gateway))
+        monkeypatch.setattr(local_mod, "LocalGateway", lambda host, journal=None: Local(gateway))
         await select_mod._async_add_selects(
             hass, added.extend, *WHO, "F", "u", EVERY,
             # With a local mode, export settings are the only cloud read.

@@ -9,7 +9,7 @@ from fake_home import (
 from homeassistant.config_entries import ConfigEntryState
 
 MODBUS_ONLY = "sensor.franklinwh_battery_soc"
-CLOUD_ONLY = "sensor.franklinwh_home_use"
+CLOUD_ONLY = "sensor.franklinwh_v2l_export"
 MODE = "select.franklinwh_operating_mode"
 
 

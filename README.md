@@ -13,7 +13,7 @@
   <a href="#credits-and-license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="License: MIT and Apache 2.0"></a>
 </p>
 
-Monitor and control a FranklinWH home battery from Home Assistant. Live readings come from the aGate over your own network, energy totals and controls from the FranklinWH cloud. Use either one, or both.
+Monitor and control a FranklinWH home battery from Home Assistant. Live readings and energy totals come from the aGate over your own network, controls from the FranklinWH cloud. Use either one, or both.
 
 - **Live power and battery level** every 30 seconds, without internet access
 - **Energy dashboard** totals for grid, solar, battery and home
@@ -48,17 +48,17 @@ The repository layout changed. If HACS or the Marketplace reports "no manifest.j
 
 ## Connection types
 
-| | Local (Modbus) | Cloud | Local + Cloud |
+| | Local | Cloud | Local + Cloud |
 |---|---|---|---|
 | Live readings | every 30 s, no internet needed | every 5 min | local |
-| Energy totals | no | yes | cloud |
+| Energy totals | every minute, no internet needed | every 5 min | local, cloud as fallback |
 | Operating mode | read only | read and change | read and change **locally**, cloud as fallback |
 | Reserve, export and smart circuits | no | yes | cloud |
 | You need | the aGate's IP address | FranklinWH account | both |
 
 **Local + Cloud** gives you everything.
 
-- **Local access:** in the FranklinWH app, switch on the **SPAN panel** toggle. It opens the Modbus port (TCP 502) on the aGate; you do not need a SPAN panel. If your firmware does not offer the toggle, use Cloud.
+- **Local access:** in the FranklinWH app, switch on the **SPAN panel** toggle. It opens the Modbus port (TCP 502) on the aGate, which the live readings use; you do not need a SPAN panel. If your firmware does not offer the toggle, use Cloud. Energy totals come over TCP port 9000. If your aGate does not answer there, a Local entry has no energy sensors.
 - **Gateway:** found from your account. If setup asks for the ID, it is in the FranklinWH app under Settings → Device Info → SN.
 - **Two gateways on one account:** add each one as its own entry, and give the second a different name in the account step. They share one login, because every new FranklinWH login ends the one before.
 - **New IP address or account:** open the menu (⋮) of the entry and choose **Reconfigure**. Entities and history stay. A fixed address for the aGate in your router avoids the first case.
@@ -71,8 +71,9 @@ The repository layout changed. If HACS or the Marketplace reports "no manifest.j
 | Battery level and grid status | state of charge, grid status | ✓ | ✓ | ✓ |
 | Electrical details | grid voltage and frequency, battery DC voltage, ambient and cabinet temperature | ✓ | | ✓ |
 | Active mode and reserve | operating mode, reserve in force | ✓ | | ✓ |
-| Energy totals | grid import and export, solar, battery charge and discharge, home use | | ✓ | ✓ |
-| Circuits, V2L and generator | power and lifetime energy per circuit and for V2L, generator power and energy | | ✓ | ✓ |
+| Energy totals | grid import and export, solar, battery charge and discharge, home use | ✓ | ✓ | ✓ |
+| Generator | power and energy | ✓ | ✓ | ✓ |
+| Circuits and V2L | power and lifetime energy per circuit and for V2L | | ✓ | ✓ |
 | [Controls](#controls) | operating mode, reserves, export mode, export limit, smart circuits | | ✓ | ✓ |
 
 Grid power is positive while importing. Battery power is positive while discharging.
@@ -122,7 +123,7 @@ FranklinWH has two commands for switching circuits, depending on the module. The
 
 ## Energy dashboard
 
-Needs Cloud or Local + Cloud. Go to **Settings → Dashboards → Energy** and choose:
+Go to **Settings → Dashboards → Energy** and choose:
 
 | Energy dashboard | Entity |
 |---|---|
@@ -131,6 +132,8 @@ Needs Cloud or Local + Cloud. Go to **Settings → Dashboards → Energy** and c
 | Solar production | `Solar Energy` |
 | Battery: energy going in | `Battery Charge` |
 | Battery: energy coming out | `Battery Discharge` |
+
+The totals start again at 0 every midnight. With a local connection the new day shows about ten minutes later, and nothing is lost: the integration first makes sure that it is not one of the short dips to 0 that an aGate can report after a mode change.
 
 ## Example: reserve from the solar forecast
 

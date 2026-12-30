@@ -226,7 +226,7 @@ def test_a_refused_password_is_asked_for_and_the_new_one_brings_everything_back(
             (flow,) = reauth_flows(hass)
             assert flow["step_id"] == "reauth_confirm"
             assert site.server.logins == 1, "four platforms, one attempt"
-            assert state(hass, "sensor.franklinwh_home_use") == "unavailable"
+            assert state(hass, "sensor.franklinwh_v2l_export") == "unavailable"
 
             form = await submit(hass, flow, {"password": "still wrong"})
             assert form["errors"] == {"base": "invalid_auth"}
@@ -238,7 +238,7 @@ def test_a_refused_password_is_asked_for_and_the_new_one_brings_everything_back(
             assert entry.data["password"] == "NEW"
             assert entry.data["connection_type"] == kind, "the rest of the entry is kept"
             assert reauth_flows(hass) == []
-            assert state(hass, "sensor.franklinwh_home_use") == "0"
+            assert state(hass, "sensor.franklinwh_v2l_export") == "0"
             assert state(hass, "number.franklinwh_export_limit") == "5.0"
 
     run(scenario())

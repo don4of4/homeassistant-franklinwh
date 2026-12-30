@@ -28,8 +28,7 @@ from homeassistant.exceptions import (
 )
 
 from . import cloud, describe_exception, entry_gateway, entry_prefix, on_device
-from .journal import get_journal
-from .local import LocalGateway, LocalGatewayError, active_mode, available_modes
+from .local import LocalGatewayError, active_mode, available_modes
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -352,13 +351,10 @@ async def _async_add_selects(
 
     Shared by the YAML platform and the config entry so the two cannot drift.
     """
-    from . import get_shared_client  # noqa: PLC0415
+    from . import get_local_gateway, get_shared_client  # noqa: PLC0415
 
     client = await get_shared_client(hass, username, password, gateway)
-    local = None
-    if local_host:
-        local = LocalGateway(local_host)
-        local.journal = get_journal(hass, gateway)
+    local = get_local_gateway(hass, local_host, gateway) if local_host else None
 
     coordinator = cloud.CloudCoordinator[dict](
         hass,

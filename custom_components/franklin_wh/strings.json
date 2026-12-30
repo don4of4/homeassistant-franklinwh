@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "FranklinWH Connection",
-        "description": "Local reads live data straight from your aGate over your network. The cloud adds the energy totals and the controls. With both, the operating mode is changed locally and the cloud is the fallback.",
+        "description": "Local reads live data and energy totals straight from your aGate over your network. The cloud adds the controls. With both, the operating mode is changed locally and the cloud is the fallback.",
         "data": {
           "connection_type": "Connection type"
         }

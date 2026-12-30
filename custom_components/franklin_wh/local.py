@@ -289,8 +289,14 @@ class LocalGateway:
         self.timeout = timeout
         self.serial: str | None = None
         self.firmware: str | None = None
+        self._busy = asyncio.Lock()
 
     async def _run(self, fn):
+        """Run fn in a session of its own, one session at a time."""
+        async with self._busy:
+            return await self._run_now(fn)
+
+    async def _run_now(self, fn):
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(self.host, self.port), self.timeout
