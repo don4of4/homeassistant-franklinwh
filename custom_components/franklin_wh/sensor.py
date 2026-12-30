@@ -32,7 +32,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
-from . import describe_exception, entry_gateway, entry_prefix
+from . import describe_exception, entry_gateway, entry_prefix, on_device
 from .cloud import READ_ATTEMPTS, read_cloud
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -368,7 +368,10 @@ async def _async_add_cloud_sensors(
 
     globals_ = globals()
     async_add_entities(
-        [globals_[name](coordinator, prefix, unique_id) for name in class_names]
+        on_device(
+            config_entry,
+            [globals_[name](coordinator, prefix, unique_id) for name in class_names],
+        )
     )
 
 

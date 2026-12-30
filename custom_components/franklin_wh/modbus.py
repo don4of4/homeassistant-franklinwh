@@ -45,6 +45,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -401,6 +402,58 @@ def _resolve_power_wraparound(data: dict[str, Any], host: str) -> None:
     commit(best_g, best_b)
 
 
+# ── Identity ─────────────────────────────────────────────────────────
+
+
+async def read_identity(host: str, port: int) -> dict[str, str] | None:
+    """Read model, firmware and serial number, or None if this is not an aGate."""
+    retry_until = asyncio.get_running_loop().time() + MODBUS_RETRY_WINDOW
+    try:
+        if await _read_block(host, port, 0, 2, retry_until) != b"SunS":  # SunSpec marker
+            return None
+        # Model 1, the common model, has the identity of the device.
+        raw = await _read_block(host, port, 4, 66, retry_until)
+    except ModbusReadError:
+        return None
+    if len(raw) < 132:
+        return None
+
+    def read_str(offset: int, length: int) -> str:
+        return (
+            raw[offset * 2 : (offset + length) * 2]
+            .decode("ascii", errors="replace")
+            .strip()
+            .strip("\x00")
+        )
+
+    return {
+        "manufacturer": read_str(0, 16),
+        "model": read_str(16, 16),
+        "version": read_str(40, 8),
+        "serial": read_str(48, 16),
+    }
+
+
+async def refresh_identity(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Show the firmware the aGate has now, not the one it had when it was added."""
+    from . import entry_device  # noqa: PLC0415
+
+    if CONF_HOST not in entry.data:
+        return
+    info = await read_identity(entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT))
+    if info is None or info["serial"] != entry.data.get("serial"):
+        return
+    found = {"model": info["model"], "firmware": info["version"]}
+    if found.items() <= entry.data.items():
+        return
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **found})
+    devices = dr.async_get(hass)
+    if device := devices.async_get_device(identifiers={entry_device(entry)}):
+        devices.async_update_device(
+            device.id, model=info["model"], sw_version=info["version"]
+        )
+
+
 # ── Platform setup ───────────────────────────────────────────────────
 
 
@@ -473,7 +526,7 @@ async def async_setup_entry(
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     serial = entry.data.get("serial", "")
 
-    from . import entry_gateway, entry_prefix  # noqa: PLC0415
+    from . import entry_gateway, entry_prefix, on_device  # noqa: PLC0415
     from .journal import get_journal  # noqa: PLC0415
 
     prefix = entry_prefix(entry)
@@ -487,7 +540,9 @@ async def async_setup_entry(
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][f"modbus_coordinator_{serial}"] = coordinator
 
-    async_add_entities(_create_entities(coordinator, prefix, serial or None))
+    async_add_entities(
+        on_device(entry, _create_entities(coordinator, prefix, serial or None))
+    )
 
 
 async def async_setup_platform(

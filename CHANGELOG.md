@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Each gateway is now a device with its model, firmware and serial number, and has all its entities on one page. Entity IDs, names and history stay. If you gave an entity a name of your own, recent Home Assistant versions now show the device name (`FranklinWH`) in front of it, as they do for other devices. YAML setups have no device.
+- Setup finds the gateway from your account. It asks only if there are several, or if the aGate at the local address is not on the account.
+- **Reconfigure** (menu ⋮ of the entry) changes the aGate's IP address or the account, and keeps entities and history. An address that belongs to another aGate is refused.
 - New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The README listed reserve control, but there was no entity for it.
 - **Report a problem** under Settings → Devices & Services → FranklinWH → Configure prepares a GitHub issue with the versions, the connection type and the latest errors. You read and submit it yourself.
 - **Download diagnostics** gives a file to attach: the states, and a record of the last hour of requests and answers plus the last 100 failures and changes. Names, addresses, serial numbers and the login are taken out before anything is stored.

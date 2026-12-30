@@ -36,6 +36,7 @@ class FakeCloud:
         self.logins = 0
         self.token = None
         self.requests = []
+        self.gateways = ["GW123456789"]  # on the account
 
     def client(self, gateway="GW123", fetcher=None):
         return api.Client(fetcher or api.TokenFetcher("user@example.com", "pw"), gateway)
@@ -65,6 +66,8 @@ class FakeCloud:
                 353: dict.fromkeys(USAGE, 0),
             }[command]
             return reply({"dataArea": json.dumps(area)})
+        if path.endswith("getHomeGatewayList"):
+            return reply([{"id": g, "name": f"{g} home", "status": 1} for g in self.gateways])
         if path.endswith("getDeviceCompositeInfo"):
             return reply({"runtimeData": dict.fromkeys(STATS, 0)})
         if path.endswith("getGatewayTouListV2"):

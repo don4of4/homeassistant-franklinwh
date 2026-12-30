@@ -17,13 +17,19 @@
         }
       },
       "cloud": {
-        "title": "Cloud API Credentials",
-        "description": "Enter your FranklinWH account credentials (same as the mobile app).",
+        "title": "FranklinWH account",
+        "description": "Enter the email and password you use in the FranklinWH app. Your gateway is found from there.",
         "data": {
           "username": "Email",
           "password": "Password",
-          "gateway_id": "Gateway ID",
-          "prefix": "Entity name prefix"
+          "prefix": "Name (starts every entity name)"
+        }
+      },
+      "gateway": {
+        "title": "Which gateway?",
+        "description": "Choose the gateway to add. If there is no list, type the ID. It is in the FranklinWH app under Settings → Device Info → SN.",
+        "data": {
+          "gateway_id": "Gateway"
         }
       },
       "reauth_confirm": {
@@ -32,17 +38,42 @@
         "data": {
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "What has changed?",
+        "menu_options": {
+          "address": "The aGate's IP address",
+          "account": "The FranklinWH account or password"
+        }
+      },
+      "address": {
+        "title": "Address of the aGate",
+        "description": "Entities and history stay. The address must belong to the same aGate.",
+        "data": {
+          "host": "aGate IP address",
+          "port": "Modbus port"
+        }
+      },
+      "account": {
+        "title": "FranklinWH account",
+        "description": "Enter the login to use for the gateway ending in {gateway}. Entities and history stay.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not read an aGate at this address. Check the IP address, and that local access is switched on in the FranklinWH app under SPAN panel.",
       "invalid_auth": "FranklinWH refused this email and password: {detail}",
       "cloud_unavailable": "The FranklinWH cloud did not answer properly, so your login could not be checked. This says nothing about your password. Try again in a few minutes. ({detail})",
-      "gateway_unreadable": "FranklinWH answered, but this gateway could not be read. Check the gateway ID. ({detail})"
+      "gateway_unreadable": "FranklinWH answered, but this gateway could not be read. If you typed its ID, check it. ({detail})",
+      "other_gateway": "There is an aGate at this address, but it is not the one of this entry. Add it as a new entry instead."
     },
     "abort": {
       "already_configured": "This device is already configured",
-      "reauth_successful": "The new password works. FranklinWH is reloading."
+      "reauth_successful": "The new password works. FranklinWH is reloading.",
+      "reconfigure_successful": "The new settings work. FranklinWH is reloading."
     }
   },
   "options": {

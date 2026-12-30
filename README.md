@@ -54,13 +54,14 @@ The repository layout changed. If HACS or the Marketplace reports "no manifest.j
 | Energy totals | no | yes | cloud |
 | Operating mode | read only | read and change | read and change **locally**, cloud as fallback |
 | Reserve, export and smart circuits | no | yes | cloud |
-| You need | the aGate's IP address | FranklinWH account and gateway ID | both |
+| You need | the aGate's IP address | FranklinWH account | both |
 
 **Local + Cloud** gives you everything.
 
 - **Local access:** in the FranklinWH app, switch on the **SPAN panel** toggle. It opens the Modbus port (TCP 502) on the aGate; you do not need a SPAN panel. If your firmware does not offer the toggle, use Cloud.
-- **Gateway ID:** in the FranklinWH app under Settings → Device Info → SN.
-- **Two gateways on one account:** add each one as its own entry, and give the second a different entity name prefix in the cloud step. They share one login, because every new FranklinWH login ends the one before.
+- **Gateway:** found from your account. If setup asks for the ID, it is in the FranklinWH app under Settings → Device Info → SN.
+- **Two gateways on one account:** add each one as its own entry, and give the second a different name in the account step. They share one login, because every new FranklinWH login ends the one before.
+- **New IP address or account:** open the menu (⋮) of the entry and choose **Reconfigure**. Entities and history stay. A fixed address for the aGate in your router avoids the first case.
 
 ## Entities
 
@@ -155,7 +156,7 @@ actions:
 
 | Problem | What to do |
 |---|---|
-| The local connection fails | Check the aGate's IP address and the SPAN panel toggle in the FranklinWH app. |
+| The local connection fails | Check the aGate's IP address and the SPAN panel toggle in the FranklinWH app. If the address changed, use **Reconfigure** in the menu (⋮) of the entry. |
 | Home Assistant asks for the password again | FranklinWH refused the stored one, for example after you changed it. It is not sent again until you enter a new one or reload the integration, because the account locks after three wrong attempts. With YAML, correct it and restart. |
 | Cloud values stop updating | Reads are retried for up to 45 seconds. Controls keep their last value through three failed polls (15 minutes), then become unavailable. |
 | Code 181 (operation without permission) | FranklinWH refused a read, usually the one for the smart circuits. Circuit and V2L sensors keep their last value; the others keep updating. |

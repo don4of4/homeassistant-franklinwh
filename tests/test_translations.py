@@ -26,6 +26,6 @@ def test_the_translation_file_is_a_copy_of_strings_json():
 def test_every_field_of_the_dialog_has_a_label():
     steps = load("translations/en.json")["config"]["step"]
     flow = config_flow.FranklinWHConfigFlow()
-    for step in ("user", "modbus", "cloud"):
+    for step in ("user", "modbus", "cloud", "gateway"):
         form = run(getattr(flow, f"async_step_{step}")())
         assert {str(key) for key in form["data_schema"].schema} == set(steps[step]["data"]), step

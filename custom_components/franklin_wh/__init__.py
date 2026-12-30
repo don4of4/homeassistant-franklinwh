@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import partial
 import logging
 from typing import Any
@@ -11,6 +12,8 @@ from . import api as franklinwh
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +54,38 @@ def entry_gateway(entry: ConfigEntry) -> str:
     return entry.data.get("gateway_id") or entry.data.get("serial", "")
 
 
+def entry_device(entry: ConfigEntry) -> tuple[str, str]:
+    """The identifier of the entry's device, which all its entities belong to."""
+    return DOMAIN, entry.data.get("serial") or entry.data.get("gateway_id", "")
+
+
+def on_device[E: Entity](entry: ConfigEntry | None, entities: Iterable[E]) -> list[E]:
+    """Put the entities of a config entry on the device of its gateway.
+
+    Home Assistant shows the device's name in front of theirs. The device is
+    therefore named like the prefix, which is taken off the entities: full names
+    and entity IDs stay what they were without a device. YAML has no entry and
+    no device, so there the prefix stays.
+    """
+    entities = list(entities)
+    if entry is None:
+        return entities
+    prefix = entry_prefix(entry)
+    identifier = entry_device(entry)
+    device = DeviceInfo(
+        identifiers={identifier},
+        name=prefix,
+        manufacturer="FranklinWH",
+        model=entry.data.get("model") or "aGate",
+        serial_number=identifier[1],
+        sw_version=entry.data.get("firmware") or None,
+    )
+    for entity in entities:
+        entity._attr_name = entity._attr_name.removeprefix(prefix).strip()
+        entity._attr_device_info = device
+    return entities
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the FranklinWH integration (legacy YAML support)."""
     hass.data.setdefault(DOMAIN, {})
@@ -79,6 +114,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry, PLATFORMS_CLOUD
         )
 
+    if conn_type != "cloud":
+        from .modbus import refresh_identity  # noqa: PLC0415
+
+        entry.async_create_background_task(
+            hass, refresh_identity(hass, entry), "franklin_wh identity"
+        )
     return True
 
 
