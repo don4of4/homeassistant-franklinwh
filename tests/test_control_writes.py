@@ -159,7 +159,7 @@ def test_an_empty_mode_list_is_asked_for_again(cloud_server):
 def test_nothing_is_sent_when_the_settings_cannot_be_read(cloud_server, tou):
     """It used to send profile id 9322-9324, which is not ours, and turn Storm Hedge on."""
     gateway = Gateway(tou=[tou])
-    with pytest.raises(HomeAssistantError, match="Could not switch to emergency_backup"):
+    with pytest.raises(HomeAssistantError, match="(Cannot|Could not) switch to emergency_backup"):
         attempt(cloud_server, gateway, mode_select, to_backup)
     assert gateway.sent == []
     assert attempt.entity.current_option == "time_of_use"

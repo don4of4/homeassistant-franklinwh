@@ -180,7 +180,6 @@ def test_a_mode_without_its_id_or_reserve_is_not_switched_to(monkeypatch, missin
     async def scenario():
         site = Site()
         del site.profile(2)[missing]
-        site.circuit = lambda area: {"SwMerge": 0, "selfMinSoc": "n/a"}  # the other source
         async with running(monkeypatch, "cloud", site=site) as (hass, _):
             with pytest.raises(HomeAssistantError):
                 await call(hass, "select.select_option", MODE, option="self_consumption")

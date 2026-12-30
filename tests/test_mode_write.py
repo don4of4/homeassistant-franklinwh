@@ -18,12 +18,19 @@ from custom_components.franklin_wh import select as select_mod
 class FakeClient:
     """Records what would be sent to the device."""
 
-    def __init__(self, switch_status):
-        self._switch_status_data = switch_status
+    def __init__(self, reserves):
+        self.reserves = reserves  # {workMode: soc}, or the error the read raises
         self.modes_set = []
 
     async def _switch_status(self):
-        return self._switch_status_data
+        # What command 311 says about reserves is not what is in force.
+        return {"runingMode": 75616, "selfMinSoc": 20, "touMinSoc": 20, "backupMaxSoc": 100}
+
+    async def get_tou_settings(self):
+        if isinstance(self.reserves, Exception):
+            raise self.reserves
+        profiles = {mode: {"id": 70188 + mode, "soc": soc} for mode, soc in self.reserves.items()}
+        return {"active_id": 70189, "profiles": profiles, "stromEn": 0}
 
     async def set_mode(self, mode):
         self.modes_set.append(mode)
@@ -39,16 +46,14 @@ def make_entity(client, current_mode, reserve=None):
     return entity
 
 
-# The reserves the device reports, all three populated at once — exactly what
-# #82's log showed alongside the unrecognised runingMode.
-DEVICE = {"runingMode": 75616, "selfMinSoc": 33, "touMinSoc": 25, "backupMaxSoc": 100}
+DEVICE = {1: 25.0, 2: 33.0, 3: 100.0}
 
 
 def test_switching_preserves_that_modes_own_reserve():
     client = FakeClient(DEVICE)
     run(make_entity(client, "time_of_use").async_select_option("self_consumption"))
     assert len(client.modes_set) == 1
-    assert client.modes_set[0].soc == 33, "must send the device's own selfMinSoc"
+    assert client.modes_set[0].soc == 33, "must send that mode's own reserve"
 
 
 def test_never_writes_the_library_default_when_mode_is_unknown():
@@ -71,25 +76,19 @@ def test_each_mode_reads_its_own_reserve():
         assert client.modes_set[0].soc == expected, option
 
 
-def test_tou_profile_reserve_takes_precedence_over_switch_status():
-    """The TOU list is authoritative; _switch_status is only the fallback."""
-    class TouClient(FakeClient):
-        async def get_tou_settings(self):
-            return {"active_id": 9, "profiles": {2: {"id": 9, "soc": 41.0}}, "stromEn": 0}
+@pytest.mark.parametrize(
+    "reserves", [RuntimeError("no list"), {2: None}, {2: "n/a"}], ids=["no list", "none", "text"]
+)
+def test_refuses_to_write_when_the_reserve_is_unreadable(reserves):
+    """Better to fail loudly than to overwrite the reserve with a guess.
 
-    client = TouClient(DEVICE)  # _switch_status still says selfMinSoc=33
-    run(make_entity(client, "time_of_use").async_select_option("self_consumption"))
-    assert client.modes_set[0].soc == 41
-
-
-def test_refuses_to_write_when_the_reserve_is_unreadable():
-    """Better to fail loudly than to overwrite the reserve with a guess."""
-    client = FakeClient({"runingMode": 75616})  # no reserve fields at all
+    Command 311 is no way out: a real aGate X says 20% there while the reserve is 35%.
+    """
+    client = FakeClient(reserves)
     entity = make_entity(client, "time_of_use")
-    with pytest.raises(HomeAssistantError) as err:
+    with pytest.raises(HomeAssistantError, match="Cannot switch to self_consumption"):
         run(entity.async_select_option("self_consumption"))
     assert client.modes_set == [], "nothing may be written to the device"
-    assert "selfMinSoc" in str(err.value)
 
 
 def test_selecting_the_current_mode_writes_nothing():
