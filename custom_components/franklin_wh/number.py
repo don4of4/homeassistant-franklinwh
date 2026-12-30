@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+from typing import NamedTuple
 
 import voluptuous as vol
 
@@ -102,15 +103,33 @@ async def _write_export_limit(client, coordinator, limit_kw: float | None) -> No
             await client.set_export_settings(settings.mode, limit_kw)
 
 
-async def _read_reserves(client) -> dict[str, float]:
-    """Return {operating mode: reserve SOC} for the reserves that can be changed.
+class Reserve(NamedTuple):
+    """A mode's reserve SOC and the range the gateway allows for it, in percent."""
+
+    soc: float
+    lowest: float = 0.0
+    highest: float = 100.0
+
+
+def _reserve(profile: dict) -> Reserve:
+    """Read one mode's reserve; without a usable range it is 0 to 100%."""
+    soc = float(profile["soc"])
+    try:
+        lowest, highest = float(profile["minSoc"]), float(profile["maxSoc"])
+    except (KeyError, TypeError, ValueError):
+        return Reserve(soc)
+    return Reserve(soc, lowest, highest) if 0 <= lowest < highest <= 100 else Reserve(soc)
+
+
+async def _read_reserves(client) -> dict[str, Reserve]:
+    """Return {operating mode: reserve} for the reserves that can be changed.
 
     The gateway marks those with editSocFlag; the one for Emergency Backup is
     always 100%. A reserve without the flag is left out rather than guessed at.
     """
     profiles = (await client.get_tou_settings())["profiles"]
     return {
-        name: float(profile["soc"])
+        name: _reserve(profile)
         for work_mode, name in franklinwh.WORK_MODE_TO_NAME.items()
         if (profile := profiles.get(work_mode))
         and profile.get("editSocFlag")
@@ -213,7 +232,7 @@ async def _async_add_numbers(
         update_interval=update_interval,
     )
 
-    reserves = cloud.CloudCoordinator[dict[str, float]](
+    reserves = cloud.CloudCoordinator[dict[str, Reserve]](
         hass,
         _LOGGER,
         config_entry=config_entry,
@@ -332,7 +351,7 @@ class ExportLimitNumber(
 
 
 class ModeReserveNumber(
-    CoordinatorEntity[DataUpdateCoordinator[dict[str, float]]], NumberEntity
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, Reserve]]], NumberEntity
 ):
     """The battery reserve SOC of one operating mode.
 
@@ -340,15 +359,13 @@ class ModeReserveNumber(
     does not touch the others, whichever mode is active.
     """
 
-    _attr_native_min_value = 0
-    _attr_native_max_value = 100
     _attr_native_step = 1
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_mode = NumberMode.BOX
 
     def __init__(
         self,
-        coordinator: DataUpdateCoordinator[dict[str, float]],
+        coordinator: DataUpdateCoordinator[dict[str, Reserve]],
         prefix: str,
         unique_id: str | None,
         client,
@@ -376,9 +393,23 @@ class ModeReserveNumber(
         )
 
     @property
+    def _reserve(self) -> Reserve | None:
+        return (self.coordinator.data or {}).get(self._operating_mode)
+
+    @property
     def native_value(self) -> float | None:
         """Return the mode's reserve in percent."""
-        return (self.coordinator.data or {}).get(self._operating_mode)
+        return self._reserve.soc if self._reserve else None
+
+    @property
+    def native_min_value(self) -> float:
+        """Return the lowest reserve the gateway allows."""
+        return self._reserve.lowest if self._reserve else 0.0
+
+    @property
+    def native_max_value(self) -> float:
+        """Return the highest reserve the gateway allows."""
+        return self._reserve.highest if self._reserve else 100.0
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the mode's reserve; the gateway stays in its current mode."""
@@ -389,7 +420,7 @@ class ModeReserveNumber(
             reserves = await self._async_read_back(label, soc)
         self.coordinator.confirmed(reserves)
 
-    async def _async_read_back(self, label: str, soc: int) -> dict[str, float]:
+    async def _async_read_back(self, label: str, soc: int) -> dict[str, Reserve]:
         """Return all reserves once ours is `soc`; raise if it never is."""
         problem = ""
         for delay in CONFIRM_DELAYS:
@@ -399,9 +430,10 @@ class ModeReserveNumber(
             except Exception as err:  # noqa: BLE001 - any bad reply: ask again
                 problem = f"it could not be read back ({describe_exception(err)})"
                 continue
-            if reserves.get(self._operating_mode) == soc:
+            ours = reserves.get(self._operating_mode)
+            if ours and ours.soc == soc:
                 return reserves
-            problem = f"it still reads {reserves.get(self._operating_mode)}%"
+            problem = f"it still reads {ours.soc}%" if ours else "it is no longer listed"
         raise HomeAssistantError(
             f"FranklinWH accepted {soc}% as the {label} reserve, but {problem}."
         )

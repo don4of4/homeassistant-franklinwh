@@ -101,7 +101,7 @@ In **Local + Cloud**, the mode is changed on the aGate itself (TCP port 9000), o
 
 ### Battery reserve
 
-`Time Of Use Reserve` and `Self Consumption Reserve` set the reserve of that mode from 0 to 100%, whether or not the mode is active. They never switch the mode. You get one for each of these modes that your gateway has.
+`Time Of Use Reserve` and `Self Consumption Reserve` set the reserve of that mode, whether or not the mode is active. The range is what your gateway allows, for example 5 to 100%. They never switch the mode. You get one for each of these modes that your gateway has.
 
 A change counts as done once FranklinWH reports the new value, which can take about 15 seconds. Emergency Backup has no control because it always holds a 100% reserve.
 

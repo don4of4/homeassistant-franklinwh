@@ -5,7 +5,7 @@
 - Energy totals and generator power now come from the aGate itself in Local and Local + Cloud, every minute instead of every five. In Local + Cloud the cloud is the fallback, so the Energy dashboard keeps working without internet. Local entries get these sensors for the first time. YAML setups are unchanged.
 - Setup finds the gateway from your account. It asks only if there are several, or if the aGate at the local address is not on the account.
 - **Reconfigure** (menu ⋮ of the entry) changes the aGate's IP address or the account, and keeps entities and history. An address that belongs to another aGate is refused.
-- New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The README listed reserve control, but there was no entity for it.
+- New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The range is what the gateway allows, for example 5 to 100%. The README listed reserve control, but there was no entity for it.
 - **Report a problem** under Settings → Devices & Services → FranklinWH → Configure prepares a GitHub issue with the versions, the connection type and the latest errors. You read and submit it yourself.
 - **Download diagnostics** gives a file to attach: the states, and a record of the last hour of requests and answers plus the last 100 failures and changes. Names, addresses, serial numbers and the login are taken out before anything is stored.
 - **Keep a longer record** (off by default) keeps 24 hours, also across restarts, for problems that are hard to catch.
