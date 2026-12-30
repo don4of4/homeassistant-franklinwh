@@ -4,6 +4,8 @@ The aGate is a real socket and the cloud a simulated one, so what is stored in
 the entry is what a user would get.
 """
 
+import asyncio
+
 import pytest
 from conftest import run
 from fake_cloud import reply
@@ -80,6 +82,33 @@ def test_local_and_cloud_asks_for_both_and_stores_both(monkeypatch):
                 "serial": SERIAL, "model": "aGate X", "firmware": FIRMWARE, "prefix": "FranklinWH",
             }
             assert entry.state is ConfigEntryState.LOADED
+
+    run(scenario())
+
+
+def test_an_answer_in_pieces_is_still_an_agate(monkeypatch):
+    """TCP may split an answer anywhere."""
+
+    class Pieces(Agate):
+        async def _modbus(self, reader, writer):
+            class Slow:
+                def write(self, data):
+                    self.rest = data[10:]
+                    writer.write(data[:10])
+
+                def close(self):
+                    pass
+
+            slow = Slow()
+            await super()._modbus(reader, slow)
+            await asyncio.sleep(0.02)
+            writer.write(slow.rest)
+            writer.close()
+
+    async def scenario():
+        async with home() as hass, Pieces().listen(monkeypatch) as local:
+            done = await submit(hass, await start(hass, "modbus"), address(local))
+            assert done["type"] == "create_entry"
 
     run(scenario())
 

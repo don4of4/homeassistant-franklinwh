@@ -65,7 +65,7 @@ def test_entities_recover_when_the_cloud_was_down_at_the_start(monkeypatch):
             for _ in range(2):
                 await pass_time(hass)
                 assert "unavailable" not in states(hass).values()
-                assert len(states(hass)) == 30
+                assert len(states(hass)) == 31
             assert not [e for e in states(hass) if e.endswith("_2")]
 
     run(scenario())

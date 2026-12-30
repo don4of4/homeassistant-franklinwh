@@ -588,31 +588,32 @@ class ExportModeSelect(FranklinSelectBase):
             _LOGGER.debug("Export mode already %s — not writing", option)
             return
 
-        try:
-            current_mode, limit_kw = await cloud.read_cloud(
-                lambda: _read_export_settings(self._client)
-            )
-        except Exception as err:
-            raise HomeAssistantError(
-                f"Cannot switch export mode to {option}: the current export "
-                f"limit could not be read ({describe_exception(err)}), and "
-                "writing without it would clear your export cap."
-            ) from err
+        async with cloud.one_at_a_time(self._client, "export"):
+            try:
+                current_mode, limit_kw = await cloud.read_cloud(
+                    lambda: _read_export_settings(self._client)
+                )
+            except Exception as err:
+                raise HomeAssistantError(
+                    f"Cannot switch export mode to {option}: the current export "
+                    f"limit could not be read ({describe_exception(err)}), and "
+                    "writing without it would clear your export cap."
+                ) from err
 
-        if limit_kw is not None and limit_kw <= 0:
-            # no_export stores gridFeedMax 0.0, which is outside the valid
-            # 0.1-10000 kW range and is an artifact of that mode rather than a
-            # cap the user chose. Carrying it into solar export would cap at
-            # 0 kW and look like the mode change did nothing.
-            _LOGGER.info(
-                "Export limit reads %s kW under %s; treating as no cap. Set one "
-                "with the Export Limit control if you want one.",
-                limit_kw,
-                current_mode,
-            )
-            limit_kw = None
+            if current_mode == "no_export" and limit_kw is not None and limit_kw <= 0:
+                # no_export stores gridFeedMax 0.0. That belongs to the mode and is
+                # not a cap the user chose; carrying it into solar export would cap
+                # at 0 kW and look like the mode change did nothing. In any other
+                # mode 0 is the user's own limit, and dropping it would remove it.
+                _LOGGER.info(
+                    "Export limit reads %s kW under %s; treating as no cap. Set one "
+                    "with the Export Limit control if you want one.",
+                    limit_kw,
+                    current_mode,
+                )
+                limit_kw = None
 
-        # Optimistically update local state
-        async with self.coordinator.write(f"switch export mode to {option}", export_mode=option):
-            await _write_export_settings(self._client, option, limit_kw)
+            # Optimistically update local state
+            async with self.coordinator.write(f"switch export mode to {option}", export_mode=option):
+                await _write_export_settings(self._client, option, limit_kw)
         self.async_write_ha_state()

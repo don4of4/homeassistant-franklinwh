@@ -4,6 +4,8 @@ The entity classes on their own are covered in test_control_writes.py. Here the
 call goes through Home Assistant: its limits, its options, its parallel calls.
 """
 
+import asyncio
+
 import httpx
 import pytest
 from conftest import run
@@ -35,6 +37,8 @@ SOLAR, BATTERY_TOO, NONE = 1, 2, 3  # gridFeedMaxFlag
         ((BATTERY_TOO, -1.0), "solar_only", (SOLAR, -1.0, 0.0), ("solar_only", "10.0")),
         ((BATTERY_TOO, 5.0), "no_export", (NONE, 0.0, 0.0), ("no_export", "0.0")),
         ((NONE, 0.0), "solar_only", (SOLAR, -1.0, 0.0), ("solar_only", "10.0")),
+        # A limit of 0 that the user set is not the 0 that belongs to no_export.
+        ((SOLAR, 0.0), "solar_and_apower", (BATTERY_TOO, 0.0, -1.0), ("solar_and_apower", "0.0")),
     ],
 )
 def test_an_export_change_sends_the_whole_setting(monkeypatch, before, change, sent, shown):
@@ -58,6 +62,37 @@ def test_an_export_change_sends_the_whole_setting(monkeypatch, before, change, s
             }
             await pass_time(hass)
             assert (state(hass, EXPORT), state(hass, LIMIT)) == shown
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("value", [3, 10])
+def test_a_limit_that_no_export_would_drop_is_an_error(monkeypatch, value):
+    async def scenario():
+        site = Site()
+        site.export |= {"gridFeedMaxFlag": NONE, "gridFeedMax": 0.0}
+        async with running(monkeypatch, "cloud", site=site) as (hass, _):
+            with pytest.raises(HomeAssistantError, match="Choose another export mode first"):
+                await call(hass, "number.set_value", LIMIT, value=value)
+            await call(hass, "number.set_value", LIMIT, value=0)  # already so
+            assert site.writes == []
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("first", ["mode", "limit"])
+def test_export_mode_and_limit_changed_at_once_both_count(monkeypatch, first):
+    """Each sends the other along, so the second needs the first's result."""
+
+    async def scenario():
+        site = Site()  # solar_only, 5 kW
+        async with running(monkeypatch, "cloud", site=site) as (hass, _):
+            mode = call(hass, "select.select_option", EXPORT, option="solar_and_apower")
+            limit = call(hass, "number.set_value", LIMIT, value=3)
+            await asyncio.gather(*((mode, limit) if first == "mode" else (limit, mode)))
+            assert (site.export["gridFeedMaxFlag"], site.export["gridFeedMax"]) == (BATTERY_TOO, 3.0)
+            await pass_time(hass)
+            assert (state(hass, EXPORT), state(hass, LIMIT)) == ("solar_and_apower", "3.0")
 
     run(scenario())
 
@@ -212,6 +247,17 @@ def test_circuits_switched_with_one_call_do_not_undo_each_other(monkeypatch):
             await call(hass, "switch.turn_on", names)
             assert [site.circuits[f"Sw{n}Mode"] for n in (1, 2, 3)] == [1, 1, 1]
             assert [state(hass, name) for name in names] == ["on"] * 3
+
+    run(scenario())
+
+
+def test_circuits_switched_by_separate_calls_do_not_undo_each_other(monkeypatch):
+    async def scenario():
+        site = Site(reads_until_applied=1)
+        async with running(monkeypatch, "cloud", site=site) as (hass, _):
+            names = [f"switch.franklinwh_{n}" for n in ("pump", "oven", "car")]
+            await asyncio.gather(*(call(hass, "switch.turn_on", name) for name in names))
+            assert [site.circuits[f"Sw{n}Mode"] for n in (1, 2, 3)] == [1, 1, 1]
 
     run(scenario())
 

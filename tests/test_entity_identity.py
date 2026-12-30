@@ -37,6 +37,7 @@ _solar_energy          | sensor.franklinwh_solar_energy          | FranklinWH So
 _battery_charge        | sensor.franklinwh_battery_charge        | FranklinWH Battery Charge        | kWh | total_increasing
 _battery_discharge     | sensor.franklinwh_battery_discharge     | FranklinWH Battery Discharge     | kWh | total_increasing
 _generator_use         | sensor.franklinwh_generator_use         | FranklinWH Generator Use         | kW  | measurement
+_generator_energy      | sensor.franklinwh_generator_energy      | FranklinWH Generator Energy      | kWh | total_increasing
 _switch_1_load         | sensor.franklinwh_switch_1_load         | FranklinWH Switch 1 Load         | W   | measurement
 _switch_1_lifetime_use | sensor.franklinwh_switch_1_lifetime_use | FranklinWH Switch 1 Lifetime Use | Wh  | total_increasing
 _switch_2_load         | sensor.franklinwh_switch_2_load         | FranklinWH Switch 2 Load         | W   | measurement
@@ -158,11 +159,12 @@ def test_yaml_entities_have_the_same_names_and_a_unique_id_on_request(monkeypatc
     run(scenario())
 
 
-def test_yaml_modbus_entities_keep_their_identity(monkeypatch):
+@pytest.mark.parametrize("prefix", [{}, {"prefix": "FranklinWH"}])
+def test_yaml_modbus_entities_keep_their_identity(monkeypatch, prefix):
     async def scenario():
         async with home() as hass, Agate().listen(monkeypatch) as local:
             config = {"platform": "franklin_wh", "host": local["host"], "port": local["port"],
-                      "id": SERIAL, "prefix": "FranklinWH"}
+                      "id": SERIAL, **prefix}
             assert await async_setup_component(hass, "sensor", {"sensor": [config]})
             await hass.async_block_till_done()
             assert found(hass) == table(SERIAL, LOCAL)

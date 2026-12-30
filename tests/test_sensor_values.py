@@ -14,6 +14,8 @@ from test_modbus_retry import SOC, Gate
 
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from custom_components.franklin_wh import modbus
+
 # -- Modbus -------------------------------------------------------------------------
 
 LOCAL = {
@@ -63,7 +65,14 @@ def test_the_mode_register_is_named(monkeypatch, raw, mode):
 @pytest.mark.parametrize(
     ("block", "register", "raw", "sensor", "expected"),
     [
+        (1035, 2, 0xFFFF, "battery_soc", "unknown"),
+        (1035, 3, 0xFFFF, "battery_dc_voltage", "unknown"),
         (72, 3, 0, "grid_status", "Disconnected"),
+        (72, 3, 0xFFFF, "grid_status", "unknown"),  # not an outage
+        (72, 16, 0xFFFF, "grid_frequency", "unknown"),
+        (15500, 7, 9, "operating_mode_local", "unknown"),
+        (15500, 7, 0xFFFF, "operating_mode_local", "unknown"),
+        (15500, 8, 0xFFFF, "reserve_soc_local", "unknown"),
         (72, 13, 0, "grid_voltage", "unknown"),
         (72, 13, 0xFFFF, "grid_voltage", "unknown"),
         (72, 16, 0, "grid_frequency", "unknown"),
@@ -80,6 +89,19 @@ def test_a_register_without_a_reading_is_unknown(
     agate = Agate()
     agate.registers[block][register] = raw
     assert local_states(monkeypatch, agate) == LOCAL | {sensor: expected}
+
+
+def test_an_unknown_mode_is_logged_once(monkeypatch, caplog):
+    monkeypatch.setattr(modbus, "_UNKNOWN_MODES", set())
+    agate = Agate()
+    agate.registers[15500][7] = 9
+
+    async def scenario():
+        async with running(monkeypatch, "modbus", agate=agate) as (hass, _):
+            await pass_time(hass)
+
+    run(scenario())
+    assert caplog.text.count("reports operating mode 9") == 1
 
 
 @pytest.mark.parametrize(
@@ -160,7 +182,7 @@ CLOUD = {
     "solar_production": "1.1", "generator_use": "1.2", "battery_use": "-1.3", "grid_use": "1.4",
     "home_load": "1.5", "state_of_charge": "66.0", "grid_status": "NORMAL",
     "battery_charge": "2.1", "battery_discharge": "2.2", "grid_import": "2.3",
-    "grid_export": "2.4", "solar_energy": "2.5", "home_use": "2.7",
+    "grid_export": "2.4", "solar_energy": "2.5", "generator_energy": "2.6", "home_use": "2.7",
     "switch_1_load": "31", "switch_2_load": "32", "switch_3_load": "33", "v2l_use": "33",
     "switch_1_lifetime_use": "41", "switch_2_lifetime_use": "42", "switch_3_lifetime_use": "43",
     "v2l_export": "43", "v2l_import": "44",

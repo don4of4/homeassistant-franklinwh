@@ -77,6 +77,9 @@ MAX_PLAUSIBLE_LOAD_W = 50000
 # collected were 0xFFFF): "not available", or a few watts below zero.
 SOLAR_ZERO_FROM = 0xFF00
 
+# What a register holds when the aGate has no value for it.
+NOT_AVAILABLE = 0xFFFF
+
 # Operating mode map from extended register 15507.
 _MODE_MAP = {
     0: "Standby",
@@ -84,6 +87,7 @@ _MODE_MAP = {
     2: "Self Consumption",
     3: "Time of Use",
 }
+_UNKNOWN_MODES: set[int] = set()  # already logged
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -219,8 +223,9 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
             raise ModbusReadError(f"answer too short ({len(m713)} bytes)")
     except ModbusReadError as err:
         raise UpdateFailed(f"Modbus: failed to read SOC (model 713): {err}") from err
-    data["soc"] = _u16(m713, 2) / 10.0
-    data["battery_dc_voltage"] = _u16(m713, 3) / 10.0
+    for key, offset in (("soc", 2), ("battery_dc_voltage", 3)):
+        if (raw := _u16(m713, offset)) != NOT_AVAILABLE:
+            data[key] = raw / 10.0
 
     # Model 714: Battery DC power (addr 1048, len 1)
     m714 = await optional(1048, 1)
@@ -232,7 +237,8 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
     # Model 701: AC measurements (addr 72, len 50)
     m701 = await optional(72, 50)
     if m701 and len(m701) >= 70:
-        data["grid_connected"] = _u16(m701, 3) == 1
+        if (connected := _u16(m701, 3)) != NOT_AVAILABLE:
+            data["grid_connected"] = connected == 1
         data["der_connect_status"] = _u16(m701, 7)
 
         # Raw int16 watts. Resolved after the extended block is read, because
@@ -240,15 +246,15 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
         data["_grid_raw_w"] = _s16(m701, 8)
 
         freq = _u16(m701, 16)
-        if freq > 0:
+        if 0 < freq < NOT_AVAILABLE:
             data["grid_frequency"] = freq / 1000.0
 
         v_ll = _u16(m701, 13)
-        if 0 < v_ll < 0xFFFF:
+        if 0 < v_ll < NOT_AVAILABLE:
             data["grid_voltage"] = v_ll / 10.0
 
         v_ln = _u16(m701, 14)
-        if 0 < v_ln < 0xFFFF:
+        if 0 < v_ln < NOT_AVAILABLE:
             data["grid_voltage_ln"] = v_ln / 10.0
 
         ambient = _s16(m701, 33)
@@ -269,15 +275,25 @@ async def _read_all_registers(host: str, port: int) -> dict[str, Any]:
             data["solar_power"] = solar_w / 1000.0
 
         home_w = _u16(ext, 6)
-        if home_w != 0xFFFF and home_w < MAX_PLAUSIBLE_LOAD_W:
+        if home_w < MAX_PLAUSIBLE_LOAD_W:
             data["home_load"] = home_w / 1000.0
 
         mode_raw = _u16(ext, 7)
-        data["operating_mode"] = _MODE_MAP.get(mode_raw, f"Unknown ({mode_raw})")
+        if (mode := _MODE_MAP.get(mode_raw)) is not None:
+            data["operating_mode"] = mode
+        elif mode_raw != NOT_AVAILABLE and mode_raw not in _UNKNOWN_MODES:
+            _UNKNOWN_MODES.add(mode_raw)
+            _LOGGER.warning(
+                "The aGate reports operating mode %d, which this integration does "
+                "not know. Please open an issue and say which mode the FranklinWH "
+                "app shows.",
+                mode_raw,
+            )
         data["operating_mode_raw"] = mode_raw
 
-        data["reserve_soc"] = _u16(ext, 8)
-        data["reserve_soc_2"] = _u16(ext, 9)
+        for key, offset in (("reserve_soc", 8), ("reserve_soc_2", 9)):
+            if (raw := _u16(ext, offset)) != NOT_AVAILABLE:
+                data[key] = raw
 
     _resolve_power_wraparound(data, host)
 
@@ -475,7 +491,10 @@ async def async_setup_platform(
     host: str = config[CONF_HOST]
     port: int = config[CONF_PORT]
     gateway: str = config.get(CONF_ID, "")
+    # Unset, it arrives as "False" from the schema of the sensor platform.
     prefix: str = config["prefix"]
+    if not prefix or prefix == "False":
+        prefix = "FranklinWH"
     update_interval: timedelta = config["update_interval"]
 
     coordinator = _create_coordinator(hass, host, port, update_interval)

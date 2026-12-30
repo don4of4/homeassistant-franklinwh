@@ -257,6 +257,7 @@ _CLOUD_ONLY_SENSOR_CLASSES = (
     "BatteryChargeSensor",
     "BatteryDischargeSensor",
     "GeneratorUseSensor",
+    "GeneratorEnergySensor",
     "Sw1LoadSensor",
     "Sw1UseSensor",
     "Sw2LoadSensor",

@@ -3,6 +3,7 @@ the token before it. Whatever happens in parallel, the server sees one login.
 """
 
 import asyncio
+import hashlib
 
 import pytest
 from conftest import run
@@ -206,3 +207,11 @@ def test_every_error_the_flow_can_return_has_a_text():
         strings["error"]
     )
     assert "reauth_confirm" in strings["step"] and "reauth_successful" in strings["abort"]
+
+
+def test_a_password_with_other_letters_than_a_to_z_can_be_sent(cloud_server):
+    """It is hashed first; that used to fail before anything was sent."""
+    sent = []
+    server = cloud_server(override=lambda r: sent.append(r.content.decode()))
+    run(server.client(fetcher=api.TokenFetcher("user@example.com", "pässwörd")).get_stats())
+    assert "password=" + hashlib.md5("pässwörd".encode()).hexdigest() in "".join(sent)
