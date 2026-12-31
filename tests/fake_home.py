@@ -11,6 +11,7 @@ import struct
 import tempfile
 from types import MappingProxyType
 
+import house as house_module
 import httpx
 from fake_cloud import FakeCloud, reply
 from test_control_writes import Gateway
@@ -267,4 +268,34 @@ async def running(monkeypatch, kind, site=None, agate=None, **extra):
         data = {"connection_type": kind}
         data |= local if kind != "cloud" else {}
         data |= CLOUD if kind != "modbus" else {}
+        yield hass, await add_entry(hass, data | extra)
+
+
+@asynccontextmanager
+async def living(monkeypatch, kind, house, **extra):
+    """Yield (hass, entry) for a simulated house (house.py) with one entry set up."""
+    from homeassistant.helpers import httpx_client
+
+    from custom_components.franklin_wh import api, local as local_module, modbus
+
+    monkeypatch.setattr(httpx_client, "create_async_httpx_client", house.connect)
+    monkeypatch.setattr(api.HttpClientFactory, "factory", house.connect)
+    monkeypatch.setattr(modbus, "_LAST_RESOLVED", {})
+    async with home() as hass, house.listen() as (modbus_port, local_port):
+
+        class Nearby(local_module.LocalGateway):
+            def __init__(self, host, **options):
+                super().__init__(host, local_port, **options)
+
+            async def set_mode(self, mode):
+                await super().set_mode(mode, confirm_delay=0)
+
+        monkeypatch.setattr(local_module, "LocalGateway", Nearby)
+        data = {"connection_type": kind}
+        if kind != "cloud":
+            data |= {"host": "127.0.0.1", "port": modbus_port, "serial": house_module.SERIAL,
+                     "model": "aGate X", "firmware": house_module.FIRMWARE}
+        if kind != "modbus":
+            data |= {"username": house_module.USER, "password": house_module.PASSWORD,
+                     "gateway_id": house_module.SERIAL}
         yield hass, await add_entry(hass, data | extra)

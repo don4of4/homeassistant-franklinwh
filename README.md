@@ -86,6 +86,10 @@ Grid power is positive while importing. Battery power is positive while discharg
 
 </details>
 
+<p align="center">
+  <img src=".github/device-page.png" alt="Device page of a gateway with its controls and sensors" width="560">
+</p>
+
 ## Controls
 
 A control that fails raises an error with the reason, which stops an automation at that step. Add `continue_on_error: true` to the action if the rest should still run.
