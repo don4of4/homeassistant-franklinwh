@@ -51,7 +51,7 @@ The repository layout changed. If HACS or the Marketplace reports "no manifest.j
 | | Local | Cloud | Local + Cloud |
 |---|---|---|---|
 | Live readings | every 30 s, no internet needed | every 5 min | local |
-| Energy totals | every minute, no internet needed | every 5 min | local, cloud as fallback |
+| Energy totals | every 5 min, no internet needed | every 5 min | local, cloud as fallback |
 | Operating mode | read only | read and change | read and change **locally**, cloud as fallback |
 | Reserve, export and smart circuits | no | yes | cloud |
 | You need | the aGate's IP address | FranklinWH account | both |

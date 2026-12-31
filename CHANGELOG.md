@@ -2,7 +2,7 @@
 
 ## 2026.12.4
 - Each gateway is now a device with its model, firmware and serial number, and has all its entities on one page. Entity IDs, names and history stay. If you gave an entity a name of your own, recent Home Assistant versions now show the device name (`FranklinWH`) in front of it, as they do for other devices. YAML setups have no device.
-- Energy totals and generator power now come from the aGate itself in Local and Local + Cloud, every minute instead of every five. In Local + Cloud the cloud is the fallback, so the Energy dashboard keeps working without internet. The new day can show 10 to 16 minutes after midnight. Local entries get these sensors for the first time. YAML setups are unchanged.
+- Energy totals and generator power now come from the aGate itself in Local and Local + Cloud. The aGate counts the totals up about every 5 minutes, as the cloud does; generator power is read every minute. In Local + Cloud the cloud is the fallback, so the Energy dashboard keeps working without internet. The new day can show 10 to 16 minutes after midnight. Local entries get these sensors for the first time. YAML setups are unchanged.
 - Setup finds the gateway from your account. It asks only if there are several, or if the aGate at the local address is not on the account.
 - **Reconfigure** (menu ⋮ of the entry) changes the aGate's IP address or the account, and keeps entities and history. An address that belongs to another aGate is refused.
 - New controls `Time Of Use Reserve` and `Self Consumption Reserve` set the battery reserve of that mode without switching modes (Cloud and Local + Cloud). The range is what the gateway allows, for example 5 to 100%. The README listed reserve control, but there was no entity for it.
