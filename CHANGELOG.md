@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Setup says so when the FranklinWH account uses multi-factor authentication, which the integration does not support. It said that the gateway could not be read, or asked for the gateway ID. If it is switched on later, Home Assistant asks for the login again instead of trying the same one at every poll. #31.
+
 ## 2026.12.4
 - Each gateway is now a device with its model, firmware and serial number, and has all its entities on one page. Entity IDs, names and history stay. If you gave an entity a name of your own, recent Home Assistant versions now show the device name (`FranklinWH`) in front of it, as they do for other devices. YAML setups have no device.
 - Energy totals and generator power now come from the aGate itself in Local and Local + Cloud. The aGate counts the totals up about every 5 minutes, as the cloud does; generator power is read every minute. In Local + Cloud the cloud is the fallback, so the Energy dashboard keeps working without internet. The new day can show 10 to 16 minutes after midnight. Local entries get these sensors for the first time. YAML setups are unchanged.

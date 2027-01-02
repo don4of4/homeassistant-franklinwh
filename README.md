@@ -165,6 +165,7 @@ actions:
 |---|---|
 | The local connection fails | Check the aGate's IP address and the SPAN panel toggle in the FranklinWH app. If the address changed, use **Reconfigure** in the menu (⋮) of the entry. |
 | Home Assistant asks for the password again | FranklinWH refused the stored one, for example after you changed it. It is not sent again until you enter a new one or reload the integration, because the account locks after three wrong attempts. With YAML, correct it and restart. |
+| Setup says the account uses multi-factor authentication | The integration cannot enter the one-time code, so the cloud connection needs an account without it. The Local connection needs no account. If you switch multi-factor authentication on later, cloud values stop and Home Assistant asks for the login again. |
 | Cloud values stop updating | Reads are retried for up to 45 seconds. Controls keep their last value through three failed polls (15 minutes), then become unavailable. |
 | Code 181 (operation without permission) | FranklinWH refused a read, usually the one for the smart circuits. Circuit and V2L sensors keep their last value; the others keep updating. |
 | The operating mode is unknown with Cloud | Please [open an issue](https://github.com/don4of4/homeassistant-franklinwh/issues/new/choose) with the `franklin_wh` log lines. Your firmware may use profile IDs we have not seen. |

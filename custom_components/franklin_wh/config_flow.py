@@ -56,6 +56,8 @@ async def _cloud_error(attempt: Awaitable[Any]) -> tuple[str, str] | None:
     try:
         async with asyncio.timeout(TIME_LIMIT):
             await attempt
+    except franklinwh.MfaRequiredException as err:
+        return "mfa_required", str(err)
     except franklinwh.CREDENTIAL_ERRORS as err:
         # The server's own words, such as how many attempts are left.
         return "invalid_auth", str(err) or type(err).__name__
