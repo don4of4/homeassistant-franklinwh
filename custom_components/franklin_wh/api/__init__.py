@@ -3,7 +3,8 @@
 Base: upstream main @ 77504d8 (2026-08-15), MIT licensed. Local changes, all
 marked in client.py: a None guard in get_stats(), set_mode_reserve() from
 upstream PR #37, the installer-only /manage/ endpoint removed, one login shared
-by parallel requests, a refused login remembered, an explicit timeout, debug
+by parallel requests, a refused login remembered, an account with multi-factor
+authentication recognised, an explicit timeout, debug
 logging without private data (debug_log.py), mode and circuit changes that
 check what they send and what comes back, circuit state from SwNMode, command
 387 for the newer smart-circuit module (after jkt628/franklinwh-python, MIT), and
@@ -27,6 +28,7 @@ from .client import (
     HttpClientFactory,
     InvalidCredentialsException,
     InvalidDataException,
+    MfaRequiredException,
     MODE_EMERGENCY_BACKUP,
     MODE_MAP,
     MODE_SELF_CONSUMPTION,
@@ -61,6 +63,7 @@ __all__ = [
     "HttpClientFactory",
     "InvalidCredentialsException",
     "InvalidDataException",
+    "MfaRequiredException",
     "MODE_EMERGENCY_BACKUP",
     "MODE_MAP",
     "MODE_SELF_CONSUMPTION",

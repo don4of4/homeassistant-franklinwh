@@ -128,6 +128,38 @@ def test_a_token_rejected_twice_says_so(cloud_server):
         run(server.client().get_export_settings())
 
 
+def mfa_challenge(request):
+    """The answer to a correct password when the account has MFA on (issue #31)."""
+    from fake_cloud import LOGIN, reply
+
+    if not request.url.path.endswith(LOGIN):
+        return None
+    return reply(
+        {"token": None, "mfaRequired": True, "mfaToken": "CHALLENGE", "mfaMethod": "TOTP"},
+        message="Query success!",
+    )
+
+
+def test_an_account_with_mfa_is_not_logged_in_again_and_again(cloud_server):
+    server = cloud_server(override=mfa_challenge)
+    client = server.client()
+    for _ in range(2):
+        with pytest.raises(ConfigEntryAuthFailed) as err:
+            run(sensor_mod._fetch_stats(client, sensor_mod.StaleDataCache(), tolerate_stale_data=True))
+        assert "multi-factor" in str(err.value)
+    assert server.requests.count("appUserOrInstallerLogin") == 1
+
+
+def test_a_login_without_a_token_or_a_challenge_is_still_bad_data(cloud_server):
+    from fake_cloud import LOGIN, reply
+
+    server = cloud_server(
+        override=lambda r: reply({"mfaRequired": False}) if r.url.path.endswith(LOGIN) else None
+    )
+    with pytest.raises(api.InvalidDataException):
+        run(server.client().get_stats())
+
+
 # -- config flow -------------------------------------------------------------
 
 
@@ -136,6 +168,16 @@ def test_setup_with_a_wrong_password_uses_one_attempt(cloud_server):
     key, detail = run(config_flow._test_gateway(api.TokenFetcher("user@example.com", "bad"), "GW123"))
     assert key == "invalid_auth" and "2 chances" in detail
     assert server.logins == 1
+
+
+def test_setup_with_mfa_says_so_in_the_account_step(cloud_server, monkeypatch):
+    """It used to go on to ask for the gateway ID."""
+    server = cloud_server(override=mfa_challenge)
+    flow = config_flow.FranklinWHConfigFlow()
+    monkeypatch.setattr(flow, "async_show_form", lambda **kw: {"type": "form", **kw})
+    form = run(flow.async_step_cloud({"username": "user@example.com", "password": "pw"}))
+    assert form["step_id"] == "cloud" and form["errors"] == {"base": "mfa_required"}
+    assert server.requests.count("appUserOrInstallerLogin") == 1
 
 
 def test_setup_during_a_cloud_outage_does_not_blame_the_password(cloud_server):
@@ -203,7 +245,7 @@ def test_every_error_the_flow_can_return_has_a_text():
     strings = json.loads(
         (pathlib.Path(config_flow.__file__).parent / "strings.json").read_text()
     )["config"]
-    assert {"cannot_connect", "invalid_auth", "cloud_unavailable", "gateway_unreadable"} <= set(
+    assert {"cannot_connect", "invalid_auth", "mfa_required", "cloud_unavailable", "gateway_unreadable"} <= set(
         strings["error"]
     )
     assert "reauth_confirm" in strings["step"] and "reauth_successful" in strings["abort"]

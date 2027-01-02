@@ -417,9 +417,18 @@ class InvalidCredentialsException(Exception):
     """raised when the credentials are invalid."""
 
 
-# The server looked at the username and password and said no. Repeating the same
-# login cannot help, and the account locks after three wrong attempts.
-CREDENTIAL_ERRORS = (InvalidCredentialsException, AccountLockedException)
+class MfaRequiredException(Exception):
+    """raised when the account wants a one-time code, which this client cannot give."""
+
+
+# The server looked at the username and password and gave no token for them.
+# Repeating the same login cannot help, and the account locks after three wrong
+# attempts.
+CREDENTIAL_ERRORS = (
+    InvalidCredentialsException,
+    AccountLockedException,
+    MfaRequiredException,
+)
 
 
 class DeviceTimeoutException(Exception):
@@ -590,11 +599,17 @@ class TokenFetcher(HttpClientFactory):
         if js["code"] == 400:
             raise AccountLockedException(js["message"])
 
-        if not (js.get("result") or {}).get("token"):
+        result = js.get("result") or {}
+        if not result.get("token"):
+            # Code 200 and "Query success!", but a challenge instead of a token.
+            if result.get("mfaRequired") or result.get("mfaToken"):
+                raise MfaRequiredException(
+                    "multi-factor authentication is on for this account"
+                )
             raise InvalidDataException(
                 f"login returned no token ({js['code']}: {js.get('message')})"
             )
-        return js["result"]
+        return result
 
 
 # openAction in command 387; 0 where a circuit was never set with it

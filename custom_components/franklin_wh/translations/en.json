@@ -34,7 +34,7 @@
       },
       "reauth_confirm": {
         "title": "Sign in to FranklinWH again",
-        "description": "FranklinWH refused the stored password for {username} (gateway ending in {gateway}). Enter the password you use in the FranklinWH app. The account can lock after three wrong attempts.",
+        "description": "FranklinWH did not accept the stored login for {username} (gateway ending in {gateway}). The password may have changed, or multi-factor authentication was switched on, which the integration does not support. Enter the password you use in the FranklinWH app. The account can lock after three wrong attempts.",
         "data": {
           "password": "Password"
         }
@@ -66,6 +66,7 @@
     "error": {
       "cannot_connect": "Could not read an aGate at this address. Check the IP address, and that local access is switched on in the FranklinWH app under SPAN panel.",
       "invalid_auth": "FranklinWH refused this email and password: {detail}",
+      "mfa_required": "This FranklinWH account uses multi-factor authentication, and the integration cannot sign in to such an account. Your password was not refused. Switch multi-factor authentication off in the FranklinWH app, or set up the Local connection, which needs no account.",
       "cloud_unavailable": "The FranklinWH cloud did not answer properly, so your login could not be checked. This says nothing about your password. Try again in a few minutes. ({detail})",
       "gateway_unreadable": "FranklinWH answered, but this gateway could not be read. If you typed its ID, check it. ({detail})",
       "other_gateway": "There is an aGate at this address, but it is not the one of this entry. Add it as a new entry instead."
